@@ -50,6 +50,18 @@ const plain = (v) => String(v ?? '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g,
 const safeUrl = (u) => (/^https:\/\//i.test(String(u || '')) ? String(u) : '');
 const words = (s) => new Set(String(s || '').toLowerCase().match(/[a-z0-9]+/g) || []);
 const phoenixTime = (iso, opts) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Phoenix', ...opts });
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+/** Move the camera, without animation when the user prefers reduced motion. */
+function moveCamera(options, animate = true) {
+    if (!animate || reducedMotion.matches) map.jumpTo(options);
+    else map.flyTo({ speed: 1.2, ...options });
+}
+/** Read a short message to screen readers. */
+function announce(text) {
+    const el = document.getElementById('srStatus');
+    el.textContent = '';
+    setTimeout(() => (el.textContent = text), 50);
+}
 
 async function getJson(url) {
     const res = await fetch(url, { signal: AbortSignal.timeout(25_000) });
@@ -201,14 +213,14 @@ async function selectCampus(id, { first = false } = {}) {
         const camera = map.cameraForBounds(area.fitBox, { padding: 60, maxZoom: 17, ...angles }) || {};
         // Open close enough to see buildings, even on a spread-out campus.
         const target = { ...camera, ...angles, zoom: Math.max(camera.zoom ?? 16, 15) };
-        if (first) map.jumpTo(target);
-        else map.flyTo({ ...target, duration: 1800 });
+        moveCamera({ ...target, duration: 1800 }, !first);
     } catch (error) {
         if (seq !== campusSeq) return;
         showToast('warning', `${esc(campus.label)} unavailable`, `Couldn't load its buildings: ${esc(error.message)}`);
     }
     for (const lid of Object.keys(layers)) if (layers[lid].visible) showCategory(lid);
     loadDining();
+    if (!first) announce(`Showing ${campus.label}.`);
 }
 
 /** Building points of the campus, and the area they cover (for layer queries and the camera). */
@@ -246,9 +258,12 @@ function addUserMarker() {
         const el = document.createElement('div');
         el.className = 'user-dot';
         el.title = 'You are here';
+        el.setAttribute('role', 'img');
+        el.setAttribute('aria-label', 'Your location');
         userMarker = new maplibregl.Marker({ element: el });
     }
     userMarker.setLngLat([userPosition.lng, userPosition.lat]).addTo(map);
+    userMarker.getElement().setAttribute('aria-label', 'Your location');
 }
 
 /** Base-map tweaks and app layers; called whenever the style (re)loads. */
@@ -304,14 +319,29 @@ function addAppLayers() {
         },
     });
 
-    // Walking route.
+    // Cycleways and bike-designated paths from the OpenStreetMap tiles.
+    map.addLayer({
+        id: 'bike-paths',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        filter: ['any', ['==', ['get', 'subclass'], 'cycleway'], ['==', ['get', 'bicycle'], 'designated']],
+        layout: { 'line-cap': 'round', 'line-join': 'round', visibility: 'none' },
+        paint: {
+            'line-color': '#22c55e',
+            'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.5, 18, 5],
+            'line-opacity': 0.9,
+        },
+    });
+
+    // Walking or cycling route.
     map.addSource('route', { type: 'geojson', data: routeGeojson || emptyFc() });
     map.addLayer({
         id: 'route-line',
         type: 'line',
         source: 'route',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#FFC627', 'line-width': 5, 'line-opacity': 0.9 },
+        paint: { 'line-color': ROUTING[directionsMode].color, 'line-width': 5, 'line-opacity': 0.9 },
     });
 
     // Dense point categories as circle layers (hundreds of points).
@@ -364,6 +394,7 @@ function applyLayerVisibility() {
     for (const layer of Object.values(layers)) {
         if (layer.cfg.dense) setVisibility(`cat-${layer.cfg.id}`, layer.visible);
     }
+    setVisibility('bike-paths', layers.bikepath?.visible);
 }
 
 function applyMapType() {
@@ -387,23 +418,44 @@ function bindLayerEvents() {
     }
 }
 
-function pinElement(icon, color, size = 30) {
+/** A map pin that works with a mouse, a keyboard (Tab, then Enter or Space) and screen readers. */
+function pinElement(icon, color, size, label, onActivate) {
     const el = document.createElement('div');
     el.className = 'asu-pin-bubble';
     el.style.cssText = `background:${color};width:${size}px;height:${size}px;font-size:${Math.round(size / 2)}px`;
     el.textContent = icon;
+    el.title = label;
+    el.setAttribute('role', 'button');
+    el.setAttribute('tabindex', '0');
+    el.dataset.label = label;
+    el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onActivate(false);
+    });
+    el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onActivate(true);
+        }
+    });
     return el;
 }
 
+function pinMarker(el, lngLat) {
+    return new maplibregl.Marker({ element: el }).setLngLat(lngLat);
+}
+
+/** Add a pin to the map. MapLibre sets a generic "Map marker" label on add, so put the place name back. */
+function showMarker(marker) {
+    marker.addTo(map);
+    const el = marker.getElement();
+    if (el.dataset.label) el.setAttribute('aria-label', el.dataset.label);
+}
+
 function addPin(layer, item, icon, color, size) {
-    const el = pinElement(icon, color, size);
-    el.title = item.name;
-    el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openPopup(item);
-    });
-    const marker = new maplibregl.Marker({ element: el }).setLngLat([item.lng, item.lat]);
-    if (layer.visible) marker.addTo(map);
+    const el = pinElement(icon, color, size, `${item.name}, ${layer.cfg.label}`, (fromKeyboard) => openPopup(item, null, { focus: fromKeyboard }));
+    const marker = pinMarker(el, [item.lng, item.lat]);
+    if (layer.visible) showMarker(marker);
     layer.markers.push(marker);
     return marker;
 }
@@ -423,6 +475,13 @@ async function loadCategory(id) {
     try {
         const { source } = layer.cfg;
         let load;
+        if (source.type === 'tiles') {
+            // Drawn straight from the map tiles; nothing to fetch.
+            layer.status = 'ready';
+            applyLayerVisibility();
+            renderLegend();
+            return;
+        }
         if (id === 'shuttle') load = getJson(source.url);
         else if (id === 'event') load = campus.hasEvents ? getJson(`${source.url}?campus=${encodeURIComponent(campus.id)}`) : Promise.resolve({ events: [] });
         else {
@@ -583,19 +642,12 @@ function buildShuttleItems(layer) {
             Number.isFinite(b.percentFull) && `${b.percentFull}% full`,
             b.updated && `Position as of ${phoenixTime(b.updated, { hour: 'numeric', minute: '2-digit' })}`,
         ].filter(Boolean);
-        const el = pinElement('🚌', route?.color || cfg.color, 28);
-        el.title = route?.name || 'ASU shuttle';
-        el.addEventListener('click', (e) => {
-            e.stopPropagation();
-            popup
-                .setLngLat([b.lng, b.lat])
-                .setHTML(
-                    `<div class="info-window"><h3>🚌 ${esc(route?.name || 'ASU shuttle')}</h3><div class="code">Bus ${esc(b.name)}</div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}<a class="btn secondary" href="${esc(safeUrl(shuttles.trackerUrl))}" target="_blank" rel="noopener">Live tracker</a></div>`,
-                )
-                .addTo(map);
-        });
-        const marker = new maplibregl.Marker({ element: el }).setLngLat([b.lng, b.lat]);
-        if (layer.visible) marker.addTo(map);
+        const html = `<div class="info-window"><h3 tabindex="-1"><span aria-hidden="true">🚌</span> ${esc(route?.name || 'ASU shuttle')}</h3><div class="code">Bus ${esc(b.name)}</div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}<a class="btn secondary" href="${esc(safeUrl(shuttles.trackerUrl))}" target="_blank" rel="noopener">Live tracker</a></div>`;
+        const el = pinElement('🚌', route?.color || cfg.color, 28, `${route?.name || 'ASU shuttle'} bus ${b.name}`, (fromKeyboard) =>
+            showPopupHtml([b.lng, b.lat], html, fromKeyboard),
+        );
+        const marker = pinMarker(el, [b.lng, b.lat]);
+        if (layer.visible) showMarker(marker);
         busMarkers.push(marker);
     }
 }
@@ -647,7 +699,7 @@ function hallFor(item) {
 // ========== CATEGORY VISIBILITY ==========
 function setMarkersVisible(layer, visible) {
     const all = layer.cfg.id === 'shuttle' ? [...layer.markers, ...busMarkers] : layer.markers;
-    all.forEach((m) => (visible ? m.addTo(map) : m.remove()));
+    all.forEach((m) => (visible ? showMarker(m) : m.remove()));
 }
 
 function showCategory(id) {
@@ -671,10 +723,26 @@ function hideCategory(id) {
 }
 
 function toggleCategory(id) {
+    const restoreFocus = document.activeElement?.closest?.('#legendItems') ? id : null;
     if (layers[id].visible) hideCategory(id);
     else showCategory(id);
     renderLegend();
     renderSidebar();
+    // The legend re-renders, so put focus back on the same toggle.
+    if (restoreFocus) document.querySelector(`#legendItems [onclick="toggleCategory('${restoreFocus}')"]`)?.focus();
+}
+
+function toggleLegend() {
+    const legend = document.querySelector('.map-legend');
+    const collapsed = legend.classList.toggle('collapsed');
+    document.getElementById('legendTitle').setAttribute('aria-expanded', String(!collapsed));
+}
+
+function toggleSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    const open = sidebar.classList.toggle('open');
+    document.getElementById('sidebarToggle').setAttribute('aria-expanded', String(open));
+    if (open) document.querySelector('.sidebar-tab.active')?.focus();
 }
 
 // ========== 3D / 2D AND THEME ==========
@@ -690,6 +758,7 @@ function applyViewControls() {
     const btn = document.getElementById('viewBtn');
     btn.textContent = is3d ? '2D' : '3D';
     btn.title = is3d ? 'Switch to the flat 2D map' : 'Switch to the 3D view';
+    btn.setAttribute('aria-label', btn.title);
 }
 
 function toggleView() {
@@ -698,9 +767,11 @@ function toggleView() {
     const url = new URL(location.href);
     url.searchParams.delete('view');
     history.replaceState(null, '', url);
-    map.easeTo({ ...(view === '3d' ? VIEW_3D : VIEW_2D), duration: 900 });
+    const angles = view === '3d' ? VIEW_3D : VIEW_2D;
+    reducedMotion.matches ? map.jumpTo(angles) : map.easeTo({ ...angles, duration: 900 });
     applyViewControls();
     applyLayerVisibility();
+    announce(view === '3d' ? '3D view' : '2D view');
 }
 
 function updateThemeButton() {
@@ -708,6 +779,7 @@ function updateThemeButton() {
     const light = prefs.theme === 'light';
     btn.textContent = light ? '🌙' : '☀️';
     btn.title = light ? 'Switch to dark mode' : 'Switch to light mode';
+    btn.setAttribute('aria-label', btn.title);
 }
 
 function toggleTheme() {
@@ -716,6 +788,7 @@ function toggleTheme() {
     localStorage.setItem('asu-map-theme', next);
     updateThemeButton();
     popup.remove();
+    announce(next === 'light' ? 'Light mode' : 'Dark mode');
     // A new style drops the app's sources and layers; style.load adds them back.
     map.setStyle(STYLES[next], { diff: false });
 }
@@ -733,7 +806,7 @@ function popupHtml(item) {
         hall && `<a class="btn secondary" href="${esc(safeUrl(hall.url))}" target="_blank" rel="noopener">Menu</a>`,
     ].filter(Boolean);
     return `<div class="info-window">
-        <h3>${cfg.icon} ${esc(item.name)}</h3>
+        <h3 tabindex="-1"><span aria-hidden="true">${cfg.icon}</span> ${esc(item.name)}</h3>
         ${item.code ? `<div class="code">${esc(item.code)}</div>` : ''}
         ${status}
         ${item.subtitle ? `<p>${esc(item.subtitle)}</p>` : ''}
@@ -744,8 +817,19 @@ function popupHtml(item) {
     </div>`;
 }
 
-function openPopup(item, lngLat) {
-    popup.setLngLat(lngLat || [item.lng, item.lat]).setHTML(popupHtml(item)).addTo(map);
+let popupOpener = null; // element to refocus when a keyboard-opened popup closes
+
+function showPopupHtml(lngLat, html, focus) {
+    popupOpener = focus ? document.activeElement : null;
+    popup.setLngLat(lngLat).setHTML(html).addTo(map);
+    const el = popup.getElement();
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', el.querySelector('h3')?.textContent.trim() || 'Details');
+    if (focus) el.querySelector('h3')?.focus();
+}
+
+function openPopup(item, lngLat, { focus = false } = {}) {
+    showPopupHtml(lngLat || [item.lng, item.lat], popupHtml(item), focus);
 }
 
 function findItem(cat, key) {
@@ -757,27 +841,59 @@ function showDetailModal(cat, key) {
     if (!item) return;
     popup.remove();
     const cfg = layers[cat].cfg;
+    modalOpener = document.activeElement;
     document.getElementById('detailModalContent').innerHTML = `
         <div class="modal-header">
-            <button class="modal-close" onclick="closeDetailModal()">✕</button>
+            <button class="modal-close" onclick="closeDetailModal()" aria-label="Close details">✕</button>
             <div class="modal-type">${esc(cfg.label)}</div>
-            <div class="modal-title">${cfg.icon} ${esc(item.name)}</div>
-            ${item.subtitle ? `<div class="modal-subtitle">📍 ${esc(item.subtitle)}</div>` : ''}
+            <h2 class="modal-title" id="detailTitle"><span aria-hidden="true">${cfg.icon}</span> ${esc(item.name)}</h2>
+            ${item.subtitle ? `<div class="modal-subtitle"><span aria-hidden="true">📍</span> ${esc(item.subtitle)}</div>` : ''}
         </div>
         <div class="modal-body">
-            ${item.description ? `<div class="modal-section"><div class="modal-section-title">About</div><p class="modal-text">${esc(item.description)}</p></div>` : ''}
-            ${item.details.length ? `<div class="modal-section"><div class="modal-section-title">Details</div><div class="modal-amenities">${item.details.map((d) => `<span class="modal-amenity">${esc(d)}</span>`).join('')}</div></div>` : ''}
+            ${item.description ? `<div class="modal-section"><h3 class="modal-section-title">About</h3><p class="modal-text">${esc(item.description)}</p></div>` : ''}
+            ${item.details.length ? `<div class="modal-section"><h3 class="modal-section-title">Details</h3><ul class="modal-amenities">${item.details.map((d) => `<li class="modal-amenity">${esc(d)}</li>`).join('')}</ul></div>` : ''}
             <div class="modal-actions">
                 ${Number.isFinite(item.lat) ? `<button class="modal-btn primary" onclick="getDirections('${cat}','${esc(key)}');closeDetailModal()">Navigate</button>` : ''}
                 <button class="modal-btn secondary" onclick="closeDetailModal()">Close</button>
             </div>
         </div>`;
     document.getElementById('detailModal').classList.add('active');
+    document.querySelector('#detailModalContent .modal-close').focus();
 }
 
+let modalOpener = null;
 function closeDetailModal() {
-    document.getElementById('detailModal').classList.remove('active');
+    const modal = document.getElementById('detailModal');
+    if (!modal.classList.contains('active')) return;
+    modal.classList.remove('active');
+    if (modalOpener?.isConnected) modalOpener.focus();
+    modalOpener = null;
 }
+
+/** Keep Tab inside the open dialog, and let Escape close dialogs and popups. */
+document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('detailModal');
+    if (modal?.classList.contains('active')) {
+        if (e.key === 'Escape') return closeDetailModal();
+        if (e.key === 'Tab') {
+            const focusable = [...modal.querySelectorAll('button, a[href]')];
+            const [first, last] = [focusable[0], focusable[focusable.length - 1]];
+            if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+            }
+        }
+        return;
+    }
+    if (e.key === 'Escape' && popup?.isOpen()) {
+        popup.remove();
+        if (popupOpener?.isConnected) popupOpener.focus();
+        popupOpener = null;
+    }
+});
 
 function focusItem(cat, key) {
     const item = findItem(cat, key);
@@ -790,8 +906,8 @@ function focusItem(cat, key) {
         showCategory(cat);
         renderLegend();
     }
-    map.flyTo({ center: [item.lng, item.lat], zoom: 18, ...(view === '3d' ? { pitch: VIEW_3D.pitch } : {}), speed: 1.2 });
-    openPopup(item);
+    moveCamera({ center: [item.lng, item.lat], zoom: 18, ...(view === '3d' ? { pitch: VIEW_3D.pitch } : {}) });
+    openPopup(item, null, { focus: true });
 }
 
 // ========== LEGEND (layer toggles) ==========
@@ -801,15 +917,16 @@ function renderLegend() {
     document.getElementById('legendItems').innerHTML = Object.entries(groups)
         .map(
             ([group, cfgs]) =>
-                `<div class="legend-group">${esc(group)}</div>` +
+                `<div class="legend-group" role="presentation">${esc(group)}</div>` +
                 cfgs
                     .map((cfg) => {
                         const layer = layers[cfg.id];
-                        const state = layer.status === 'loading' ? '…' : layer.status === 'error' ? '⚠' : layer.status === 'ready' ? layer.items.length : '';
-                        return `<div class="legend-item ${layer.visible ? '' : 'disabled'}" onclick="toggleCategory('${cfg.id}')" title="${esc(layer.error || '')}">
-                            <div class="legend-dot" style="background:${cfg.color}"></div>
-                            <span>${esc(cfg.label)}</span><span class="legend-count">${state}</span>
-                        </div>`;
+                        // Visible label and count, plus words only screen readers hear.
+                        const count = cfg.source.type === 'tiles' ? '' : layer.status === 'ready' ? `${layer.items.length}<span class="sr-only"> on this campus</span>` : layer.status === 'loading' ? '…<span class="sr-only">loading</span>' : layer.status === 'error' ? `⚠<span class="sr-only">failed to load: ${esc(layer.error)}</span>` : '';
+                        return `<button class="legend-item ${layer.visible ? '' : 'disabled'}" aria-pressed="${layer.visible}" onclick="toggleCategory('${cfg.id}')" title="${esc(layer.error || '')}">
+                            <span class="legend-dot" style="background:${cfg.color}" aria-hidden="true"></span>
+                            <span>${esc(cfg.label)}</span> <span class="legend-count">${count}</span>
+                        </button>`;
                     })
                     .join(''),
         )
@@ -821,16 +938,33 @@ function activeTab() {
     return document.querySelector('.sidebar-tab.active')?.dataset.tab || 'explore';
 }
 
+function selectTab(tab, focus = false) {
+    const tabs = [...document.querySelectorAll('.sidebar-tab')];
+    for (const t of tabs) {
+        const selected = t === tab;
+        t.classList.toggle('active', selected);
+        t.setAttribute('aria-selected', String(selected));
+        t.tabIndex = selected ? 0 : -1;
+    }
+    document.getElementById('sidebarContent').setAttribute('aria-labelledby', tab.id);
+    if (focus) tab.focus();
+    const needs = { events: 'event', shuttles: 'shuttle', dining: 'dining' }[tab.dataset.tab];
+    if (needs && !layers[needs].visible) toggleCategory(needs);
+    renderSidebar();
+}
+
+/** Tabs follow the ARIA tabs pattern: arrow keys, Home and End move between them. */
 function initTabs() {
-    document.querySelectorAll('.sidebar-tab').forEach((tab) =>
-        tab.addEventListener('click', () => {
-            document.querySelectorAll('.sidebar-tab').forEach((t) => t.classList.remove('active'));
-            tab.classList.add('active');
-            const needs = { events: 'event', shuttles: 'shuttle', dining: 'dining' }[tab.dataset.tab];
-            if (needs && !layers[needs].visible) toggleCategory(needs);
-            renderSidebar();
-        }),
-    );
+    const tabs = [...document.querySelectorAll('.sidebar-tab')];
+    tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', (e) => {
+            const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+            if (next === undefined) return;
+            e.preventDefault();
+            selectTab(tabs[(next + tabs.length) % tabs.length], true);
+        });
+    });
 }
 
 const expanded = new Set();
@@ -845,28 +979,31 @@ function renderSidebar() {
         tab === 'events' ? eventsTab() : tab === 'dining' ? diningTab() : tab === 'shuttles' ? shuttlesTab() : exploreTab();
 }
 
+/** A list card. Its title is a button stretched over the card: one click target, one tab stop. */
 function card(item, { badge = '', meta = [] } = {}) {
     const cfg = layers[item.cat].cfg;
-    return `<div class="location-card" onclick="focusItem('${item.cat}','${esc(item.key)}')">
+    const offMap = !Number.isFinite(item.lat);
+    const hint = offMap ? (item.url ? ' (opens the event page)' : '') : ' (show on map)';
+    return `<div class="location-card">
         <div class="card-top">
             <div class="card-info">
-                <div class="card-icon" style="background:${cfg.color}22">${cfg.icon}</div>
+                <div class="card-icon" style="background:${cfg.color}22" aria-hidden="true">${cfg.icon}</div>
                 <div>
-                    <div class="card-title">${esc(item.name)}</div>
+                    <h3 class="card-title"><button class="card-link" onclick="focusItem('${item.cat}','${esc(item.key)}')">${esc(item.name)}<span class="sr-only">${esc(hint)}</span></button></h3>
                     ${item.subtitle ? `<div class="card-subtitle">${esc(item.subtitle)}</div>` : ''}
                     ${item.code ? `<div class="card-code">${esc(item.code)}</div>` : ''}
                 </div>
             </div>
             ${badge}
         </div>
-        ${meta.length ? `<div class="card-meta">${meta.map((m) => `<div class="card-meta-item">${esc(m)}</div>`).join('')}</div>` : ''}
+        ${meta.length ? `<ul class="card-meta">${meta.map((m) => `<li class="card-meta-item">${esc(m)}</li>`).join('')}</ul>` : ''}
     </div>`;
 }
 
 const emptyState = (text) => `<p class="empty-state">${esc(text)}</p>`;
 
 function exploreTab() {
-    const visible = Object.values(layers).filter((l) => l.visible && l.cfg.id !== 'event' && l.cfg.id !== 'shuttle');
+    const visible = Object.values(layers).filter((l) => l.visible && !['event', 'shuttle'].includes(l.cfg.id) && l.cfg.source.type !== 'tiles');
     if (!visible.length) return emptyState('Turn on a category in the map legend to list its places.');
     return (
         visible
@@ -888,9 +1025,9 @@ function exploreTab() {
                 }
                 const more =
                     layer.items.length > 5
-                        ? `<div class="section-link" onclick="toggleExpanded('${cfg.id}')">${expanded.has(cfg.id) ? 'Show fewer' : `See all ${layer.items.length}`}</div>`
+                        ? `<button class="section-link" aria-expanded="${expanded.has(cfg.id)}" onclick="toggleExpanded('${cfg.id}')">${expanded.has(cfg.id) ? 'Show fewer' : `See all ${layer.items.length}`}<span class="sr-only"> ${esc(cfg.label)}</span></button>`
                         : '';
-                return `<div class="section"><div class="section-header"><div class="section-title">${cfg.icon} ${esc(cfg.label)}</div>${more}</div>${body}</div>`;
+                return `<section class="section" aria-labelledby="sec-${cfg.id}"><div class="section-header"><h2 class="section-title" id="sec-${cfg.id}"><span aria-hidden="true">${cfg.icon}</span> ${esc(cfg.label)}</h2>${more}</div>${body}</section>`;
             })
             .join('') +
         `<p class="source-note">Places from the official <a href="${OFFICIAL_MAP_URL}" target="_blank" rel="noopener">ASU campus map</a>, loaded live.</p>`
@@ -920,7 +1057,7 @@ function eventsTab() {
                         return card({ ...item, subtitle: e.location || 'Location TBA' }, { meta });
                     })
                     .join('');
-                return `<div class="section"><div class="section-header"><div class="section-title">${esc(day)}</div></div>${cards}</div>`;
+                return `<section class="section"><div class="section-header"><h2 class="section-title">${esc(day)}</h2></div>${cards}</section>`;
             })
             .join('') + `<p class="source-note">From <a href="https://asuevents.asu.edu" target="_blank" rel="noopener">ASU Events</a>, next 30 days.</p>`
     );
@@ -936,22 +1073,24 @@ function diningTab() {
             const badge = `<span class="status-badge ${h.openNow ? 'open' : 'busy'}">${h.openNow ? 'Open now' : 'Closed now'}</span>`;
             const meta = h.meals.length ? h.meals.map((m) => `${m.meal} ${m.hours}`) : ['Closed today'];
             const url = esc(safeUrl(h.url));
-            const onclick = point ? `focusItem('dining','${esc(point.key)}')` : `window.open('${url}','_blank','noopener')`;
-            return `<div class="location-card" onclick="${onclick}">
-                <div class="card-top"><div class="card-info"><div class="card-icon" style="background:#06b6d422">🍽️</div>
-                <div><div class="card-title">${esc(h.name)}</div>${h.schedule && h.schedule !== 'Standard' ? `<div class="card-subtitle">${esc(h.schedule)} hours</div>` : ''}</div></div>${badge}</div>
-                <div class="card-meta">${meta.map((m) => `<div class="card-meta-item">🕐 ${esc(m)}</div>`).join('')}</div>
-                <div class="card-actions"><a class="card-btn secondary" href="${url}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Today's menu</a></div>
+            const title = point
+                ? `<button class="card-link" onclick="focusItem('dining','${esc(point.key)}')">${esc(h.name)}<span class="sr-only"> (show on map)</span></button>`
+                : esc(h.name);
+            return `<div class="location-card">
+                <div class="card-top"><div class="card-info"><div class="card-icon" style="background:#06b6d422" aria-hidden="true">🍽️</div>
+                <div><h3 class="card-title">${title}</h3>${h.schedule && h.schedule !== 'Standard' ? `<div class="card-subtitle">${esc(h.schedule)} hours</div>` : ''}</div></div>${badge}</div>
+                <ul class="card-meta">${meta.map((m) => `<li class="card-meta-item"><span aria-hidden="true">🕐</span> ${esc(m)}</li>`).join('')}</ul>
+                <div class="card-actions"><a class="card-btn secondary" href="${url}" target="_blank" rel="noopener">Today's menu<span class="sr-only"> at ${esc(h.name)} (opens in a new tab)</span></a></div>
             </div>`;
         })
         .join('');
     const others = layers.dining.status === 'ready' ? points.filter((p) => !hallFor(p)) : [];
     const hallsSection = campus.hasDiningHalls
-        ? `<div class="section"><div class="section-header"><div class="section-title">🍽️ Dining halls today</div></div>${halls}</div>`
+        ? `<section class="section"><div class="section-header"><h2 class="section-title"><span aria-hidden="true">🍽️</span> Dining halls today</h2></div>${halls}</section>`
         : emptyState(`Sun Devil Dining has no dining hall at ${campus.label}.`);
     return (
         hallsSection +
-        (others.length ? `<div class="section"><div class="section-header"><div class="section-title">☕ Other places to eat</div></div>${others.map((p) => card(p)).join('')}</div>` : '') +
+        (others.length ? `<section class="section"><div class="section-header"><h2 class="section-title"><span aria-hidden="true">☕</span> Other places to eat</h2></div>${others.map((p) => card(p)).join('')}</section>` : '') +
         `<p class="source-note">Hours from <a href="https://asu.mydininghub.com/en" target="_blank" rel="noopener">Sun Devil Dining</a>.</p>`
     );
 }
@@ -962,17 +1101,17 @@ function shuttlesTab() {
     const routes = (shuttles.routes || [])
         .map(
             (r) => `<div class="location-card route-card">
-                <div class="card-top"><div class="card-info"><div class="route-swatch" style="background:${esc(r.color)}"></div>
-                <div><div class="card-title">${esc(r.name)}</div><div class="card-subtitle">${r.liveBuses} bus${r.liveBuses === 1 ? '' : 'es'} reporting live</div></div></div></div>
-                ${r.scheduleUrl ? `<div class="card-actions"><a class="card-btn secondary" href="${esc(safeUrl(r.scheduleUrl))}" target="_blank" rel="noopener">Schedule</a></div>` : ''}
+                <div class="card-top"><div class="card-info"><div class="route-swatch" style="background:${esc(r.color)}" aria-hidden="true"></div>
+                <div><h3 class="card-title">${esc(r.name)}</h3><div class="card-subtitle">${r.liveBuses} bus${r.liveBuses === 1 ? '' : 'es'} reporting live</div></div></div></div>
+                ${r.scheduleUrl ? `<div class="card-actions"><a class="card-btn secondary" href="${esc(safeUrl(r.scheduleUrl))}" target="_blank" rel="noopener">Schedule<span class="sr-only"> for ${esc(r.name)} (opens in a new tab)</span></a></div>` : ''}
             </div>`,
         )
         .join('');
     const here = layer.items.filter((s) => nearCampus(s.lat, s.lng));
     const stops = here.map((s) => card(s, { meta: s.details })).join('') || emptyState(`No ASU shuttle stops at ${campus.label}.`);
     return (
-        `<div class="section"><div class="section-header"><div class="section-title">🚌 Routes</div></div>${routes}</div>` +
-        `<div class="section"><div class="section-header"><div class="section-title">🚏 ${esc(campus.label)} stops: next arrivals</div></div>${stops}</div>` +
+        `<section class="section"><div class="section-header"><h2 class="section-title"><span aria-hidden="true">🚌</span> Routes</h2></div>${routes}</section>` +
+        `<section class="section"><div class="section-header"><h2 class="section-title"><span aria-hidden="true">🚏</span> ${esc(campus.label)} stops: next arrivals</h2></div>${stops}</section>` +
         `<p class="source-note">Live from the <a href="${esc(safeUrl(shuttles.trackerUrl))}" target="_blank" rel="noopener">ASU shuttle tracker</a>, as of ${esc(phoenixTime(shuttles.asOf, { hour: 'numeric', minute: '2-digit', second: '2-digit' }))}. Updates every 20 seconds.</p>`
     );
 }
@@ -988,12 +1127,39 @@ function updateStats() {
 }
 
 // ========== SEARCH ==========
+// ARIA combobox: type to filter, Up/Down to move through results, Enter to open one, Escape to close.
+let searchMatches = [];
+let searchActive = -1;
+
+function setSearchOpen(open) {
+    document.getElementById('searchResults').classList.toggle('active', open);
+    document.getElementById('searchInput').setAttribute('aria-expanded', String(open));
+    if (!open) setSearchActive(-1);
+}
+
+function setSearchActive(index) {
+    searchActive = index;
+    const input = document.getElementById('searchInput');
+    document.querySelectorAll('#searchResults [role="option"]').forEach((el, i) => el.setAttribute('aria-selected', String(i === index)));
+    if (index >= 0) {
+        input.setAttribute('aria-activedescendant', `search-opt-${index}`);
+        document.getElementById(`search-opt-${index}`)?.scrollIntoView({ block: 'nearest' });
+    } else input.removeAttribute('aria-activedescendant');
+}
+
+function chooseSearchResult(index) {
+    const item = searchMatches[index];
+    if (!item) return;
+    closeSearch();
+    focusItem(item.cat, item.key);
+}
+
 function initSearch() {
     const input = document.getElementById('searchInput');
     const results = document.getElementById('searchResults');
     input.addEventListener('input', () => {
         const q = input.value.trim().toLowerCase();
-        if (!q) return results.classList.remove('active');
+        if (!q) return setSearchOpen(false);
         const matches = [];
         for (const layer of Object.values(layers)) {
             for (const item of layer.items) {
@@ -1002,33 +1168,56 @@ function initSearch() {
         }
         // Exact building codes first.
         matches.sort((a, b) => (b.code?.toLowerCase() === q) - (a.code?.toLowerCase() === q));
-        results.innerHTML = matches.length
-            ? matches
-                  .slice(0, 10)
-                  .map((item) => {
+        searchMatches = matches.slice(0, 10);
+        results.innerHTML = searchMatches.length
+            ? searchMatches
+                  .map((item, i) => {
                       const cfg = layers[item.cat].cfg;
-                      return `<div class="search-result-item" onclick="focusItem('${item.cat}','${esc(item.key)}');closeSearch()">
-                        <div class="search-result-icon" style="background:${cfg.color}22">${cfg.icon}</div>
-                        <div class="search-result-info"><h4>${esc(item.name)}</h4><p>${esc([item.code, cfg.label].filter(Boolean).join(' • '))}</p></div>
+                      return `<div class="search-result-item" role="option" id="search-opt-${i}" aria-selected="false" onclick="chooseSearchResult(${i})">
+                        <div class="search-result-icon" style="background:${cfg.color}22" aria-hidden="true">${cfg.icon}</div>
+                        <div class="search-result-info"><div class="search-result-name">${esc(item.name)}</div><p>${esc([item.code, cfg.label].filter(Boolean).join(' • '))}</p></div>
                     </div>`;
                   })
                   .join('')
-            : '<div class="search-empty">No results. Turn on more categories in the legend to search them.</div>';
-        results.classList.add('active');
+            : '<div class="search-empty" role="option" aria-disabled="true" aria-selected="false">No results. Turn on more categories in the legend to search them.</div>';
+        setSearchOpen(true);
+        setSearchActive(-1);
+        announce(searchMatches.length ? `${searchMatches.length} result${searchMatches.length === 1 ? '' : 's'}` : 'No results');
+    });
+    input.addEventListener('keydown', (e) => {
+        const open = results.classList.contains('active');
+        if (e.key === 'ArrowDown' && open && searchMatches.length) {
+            e.preventDefault();
+            setSearchActive((searchActive + 1) % searchMatches.length);
+        } else if (e.key === 'ArrowUp' && open && searchMatches.length) {
+            e.preventDefault();
+            setSearchActive(searchActive <= 0 ? searchMatches.length - 1 : searchActive - 1);
+        } else if (e.key === 'Enter' && open) {
+            e.preventDefault();
+            chooseSearchResult(searchActive >= 0 ? searchActive : 0);
+        } else if (e.key === 'Escape' && open) {
+            e.stopPropagation();
+            setSearchOpen(false);
+        }
     });
     document.addEventListener('click', (e) => {
-        if (!e.target.closest('.search-container')) results.classList.remove('active');
+        if (!e.target.closest('.search-container')) setSearchOpen(false);
     });
 }
 
 function closeSearch() {
-    document.getElementById('searchResults').classList.remove('active');
+    setSearchOpen(false);
     document.getElementById('searchInput').value = '';
 }
 
 // ========== DIRECTIONS ==========
-// Walking routes from the free OSRM foot-routing server run by FOSSGIS (OpenStreetMap data).
-const ROUTING_URL = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot';
+// Walking and cycling routes from the free OSRM servers run by FOSSGIS (OpenStreetMap data).
+const ROUTING = {
+    walk: { url: 'https://routing.openstreetmap.de/routed-foot/route/v1/foot', label: 'Walk', verb: 'Walking', icon: '🚶', color: '#FFC627' },
+    bike: { url: 'https://routing.openstreetmap.de/routed-bike/route/v1/bike', label: 'Bike', verb: 'Cycling', icon: '🚲', color: '#22c55e' },
+};
+let directionsMode = 'walk';
+let directionsTarget = null; // { cat, key } of the current destination
 
 function formatDuration(sec) {
     const mins = Math.max(1, Math.round(sec / 60));
@@ -1066,29 +1255,56 @@ async function getDirections(cat, key) {
     const dest = findItem(cat, key);
     if (!dest || !Number.isFinite(dest.lat)) return;
     popup.remove();
-    const url = `${ROUTING_URL}/${userPosition.lng},${userPosition.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
+    directionsTarget = { cat, key };
+    const mode = ROUTING[directionsMode];
+    const seq = ++directionsSeq;
+    const url = `${mode.url}/${userPosition.lng},${userPosition.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
     try {
         const data = await getJson(url);
+        if (seq !== directionsSeq) return; // a newer request replaced this one
         if (data.code !== 'Ok' || !data.routes?.length) throw new Error(data.message || 'No route');
         const route = data.routes[0];
         routeGeojson = { type: 'Feature', properties: {}, geometry: route.geometry };
         setSourceData('route', routeGeojson);
+        if (map.getLayer('route-line')) map.setPaintProperty('route-line', 'line-color', mode.color);
         const bounds = route.geometry.coordinates.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(route.geometry.coordinates[0], route.geometry.coordinates[0]));
-        map.fitBounds(bounds, { padding: 80, maxZoom: 18 });
+        // Keep the route clear of the directions panel (right) and the legend (left).
+        const wide = map.getContainer().clientWidth > 900;
+        const padding = wide ? { top: 120, bottom: 80, left: 260, right: 400 } : { top: 80, bottom: 280, left: 30, right: 30 };
+        map.fitBounds(bounds, { padding, maxZoom: 18, animate: !reducedMotion.matches });
+        document.getElementById('dirIcon').textContent = mode.icon;
+        document.getElementById('dirModeLabel').textContent = mode.label;
+        document.getElementById('dirTo').textContent = `To ${dest.name}`;
         document.getElementById('dirDuration').textContent = formatDuration(route.duration);
         document.getElementById('dirDistance').textContent = formatDistance(route.distance);
         document.getElementById('dirSteps').innerHTML = route.legs[0].steps
-            .map((s, i) => `<div class="direction-step"><div class="step-num">${i + 1}</div><div class="step-text">${esc(describeStep(s))}</div></div>`)
+            .map((s, i) => `<li class="direction-step"><div class="step-num" aria-hidden="true">${i + 1}</div><div class="step-text">${esc(describeStep(s))}</div></li>`)
             .join('');
-        document.getElementById('directionsPanel').classList.add('active');
-        showToast('success', 'Route found', `Walking to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
+        document.querySelectorAll('.directions-mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === directionsMode)));
+        const panel = document.getElementById('directionsPanel');
+        const wasOpen = panel.classList.contains('active');
+        panel.classList.add('active');
+        if (!wasOpen) document.getElementById('directionsTitle').focus();
+        showToast('success', 'Route found', `${mode.verb} to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
     } catch {
-        showToast('warning', 'No route', 'Could not calculate a walking route');
+        if (seq !== directionsSeq) return;
+        showToast('warning', 'No route', `Could not calculate a ${mode.verb.toLowerCase()} route`);
     }
+}
+let directionsSeq = 0;
+
+/** Switch between walking and cycling; re-routes to the same destination. */
+function setDirectionsMode(mode) {
+    if (!ROUTING[mode]) return;
+    directionsMode = mode;
+    document.querySelectorAll('.directions-mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+    if (directionsTarget) getDirections(directionsTarget.cat, directionsTarget.key);
 }
 
 function closeDirections() {
     document.getElementById('directionsPanel').classList.remove('active');
+    directionsTarget = null;
+    directionsSeq++;
     routeGeojson = null;
     setSourceData('route', emptyFc());
 }
@@ -1097,12 +1313,14 @@ function closeDirections() {
 function setMapType(type, button) {
     mapType = type;
     applyMapType();
-    document.querySelectorAll('.map-type-btn').forEach((b) => b.classList.remove('active'));
-    button.classList.add('active');
+    document.querySelectorAll('.map-type-btn').forEach((b) => {
+        b.classList.toggle('active', b === button);
+        b.setAttribute('aria-pressed', String(b === button));
+    });
 }
 
 function centerOnUser() {
-    map.flyTo({ center: [userPosition.lng, userPosition.lat], zoom: 17.5 });
+    moveCamera({ center: [userPosition.lng, userPosition.lat], zoom: 17.5 });
 }
 
 // ========== TOAST ==========
@@ -1111,9 +1329,9 @@ function showToast(type, title, message) {
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
     toast.innerHTML = `
-        <div class="toast-icon">${type === 'success' ? '✓' : type === 'info' ? 'ℹ' : '⚠'}</div>
+        <div class="toast-icon" aria-hidden="true">${type === 'success' ? '✓' : type === 'info' ? 'ℹ' : '⚠'}</div>
         <div class="toast-content"><div class="toast-title">${title}</div><div class="toast-message">${message}</div></div>
-        <button class="toast-close" onclick="this.parentElement.remove()">✕</button>`;
+        <button class="toast-close" onclick="this.parentElement.remove()" aria-label="Dismiss notification">✕</button>`;
     document.getElementById('toastContainer').appendChild(toast);
     setTimeout(() => {
         toast.style.opacity = '0';

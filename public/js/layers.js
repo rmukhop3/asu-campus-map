@@ -59,6 +59,20 @@ const CATEGORIES = [
         source: { type: 'api', url: '/api/shuttles' },
     },
     {
+        // Cycleways and bike-designated paths from the OpenStreetMap map tiles (drawn as lines).
+        id: 'bikepath', label: 'Bike paths', icon: '🚲', color: '#22c55e', group: 'Getting around',
+        source: { type: 'tiles' },
+    },
+    {
+        id: 'bikeparking', label: 'Bike parking', icon: '🅱️', color: '#16a34a', group: 'Getting around', dense: true,
+        source: { type: 'arcgis', url: `${WEB_LAYERS}/82` },
+        toItem: (p) => ({ name: p.Name || 'Bike parking', subtitle: p.Type, description: p.Description }),
+    },
+    {
+        id: 'bikerepair', label: 'Bike repair', icon: '🔧', color: '#65a30d', group: 'Getting around',
+        source: { type: 'arcgis', url: `${WEB_LAYERS}/83` },
+    },
+    {
         id: 'lightrail', label: 'Light rail', icon: '🚊', color: '#0ea5e9', group: 'Getting around',
         source: { type: 'arcgis', url: `${WEB_LAYERS}/120` },
         toItem: (p) => ({ name: p.Name, subtitle: 'Valley Metro light rail station' }),
