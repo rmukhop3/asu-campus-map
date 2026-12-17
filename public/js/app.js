@@ -32,6 +32,7 @@ let view = prefs.view; // '3d' | '2d'
 let mapType = 'roadmap'; // 'roadmap' | 'satellite' | 'hybrid'
 const TEMPE_CENTER = { lat: 33.4185, lng: -111.934 };
 let userPosition = TEMPE_CENTER;
+let userLocated = false; // true once the browser shares a real location
 let campuses = [FALLBACK_CAMPUS];
 let campus = FALLBACK_CAMPUS; // selected campus from /api/campuses
 let campusArea = null; // { bbox: [w, s, e, n], center, buildings: GeoJSON features }
@@ -106,7 +107,7 @@ function inCampus(feature) {
     return Math.abs(x) > 1 && Math.abs(y) > 1;
 }
 
-/** Rough centre of a GeoJSON polygon or multipolygon (bounding-box midpoint). */
+/** Rough center of a GeoJSON polygon or multipolygon (bounding-box midpoint). */
 function polygonCenter(geometry) {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     const walk = (c) => {
@@ -159,6 +160,7 @@ function initMap() {
         navigator.geolocation.getCurrentPosition(
             (pos) => {
                 userPosition = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+                userLocated = true;
                 addUserMarker();
             },
             () => addUserMarker(),
@@ -200,6 +202,7 @@ async function selectCampus(id, { first = false } = {}) {
     const seq = ++campusSeq;
     document.getElementById('campusSelect').value = campus.id;
     document.getElementById('searchInput').placeholder = `Search ${campus.label}: buildings, codes, events...`;
+    document.title = `ASU Campus Map - ${campus.label}`;
     const url = new URL(location.href);
     if (campus.id === FALLBACK_CAMPUS.id) url.searchParams.delete('campus');
     else url.searchParams.set('campus', campus.id);
@@ -719,13 +722,37 @@ function refreshDiningIfStale() {
     if (!dining || Date.now() - (dining.loadedAt || 0) > 5 * 60_000) loadDining();
 }
 
-/** Sun Devil Dining hall whose name matches a dining point, if any. */
+// Sun Devil Dining hall -> words of its point's name on ASU's map, where they differ.
+// HIDA is inside the Hassayampa building, so it shares that point.
+const HALL_POINT_ALIASES = { 'Manzanita Dining Hall': ['manzy'], 'HIDA Dining Hall': ['hassayampa'] };
+
+function hallKeyWords(h) {
+    return HALL_POINT_ALIASES[h.name] || [...words(h.name)].filter((w) => !['dining', 'hall', 'center'].includes(w));
+}
+
+/** Sun Devil Dining hall whose name matches a dining point, if any (the first match for a shared point). */
 function hallFor(item) {
     if (!dining?.halls?.length || item.cat !== 'dining') return null;
     const name = words(item.name);
     return dining.halls.find((h) => {
-        const key = [...words(h.name)].filter((w) => !['dining', 'hall', 'center'].includes(w));
+        const key = hallKeyWords(h);
         return key.length && key.every((w) => name.has(w));
+    });
+}
+
+/** The map point for a dining hall, if any. */
+function pointForHall(h) {
+    const key = hallKeyWords(h);
+    return layers.dining.items.find((p) => key.length && key.every((w) => words(p.name).has(w)));
+}
+
+/** "11:00–14:00" -> "11 AM–2 PM". */
+function clock12(range) {
+    return String(range).replace(/(\d{1,2}):(\d{2})/g, (_, h, m) => {
+        const hour = Number(h) % 24;
+        const suffix = hour < 12 ? 'AM' : 'PM';
+        const h12 = hour % 12 || 12;
+        return m === '00' ? `${h12} ${suffix}` : `${h12}:${m} ${suffix}`;
     });
 }
 
@@ -887,7 +914,7 @@ function popupHtml(item) {
     const cfg = layers[item.cat].cfg;
     const hall = hallFor(item);
     const lines = [...item.details];
-    if (hall) lines.unshift(hall.meals.length ? hall.meals.map((m) => `${m.meal} ${m.hours}`).join(' · ') : 'Closed today');
+    if (hall) lines.unshift(hall.meals.length ? hall.meals.map((m) => `${m.meal} ${clock12(m.hours)}`).join(' · ') : 'Closed today');
     const status = hall ? `<span class="status ${hall.openNow ? 'open' : 'closed'}">${hall.openNow ? 'Open now' : 'Closed now'}</span>` : '';
     const links = [
         item.url && `<a class="btn secondary" href="${esc(item.url)}" target="_blank" rel="noopener">Event page</a>`,
@@ -995,6 +1022,8 @@ function focusItem(cat, key) {
         showCategory(cat);
         renderLegend();
     }
+    // On phones the list covers the map; close it so the place is visible.
+    if (narrowScreen.matches && sidebarOpen()) setSidebarOpen(false, { focus: false });
     moveCamera({ center: [item.lng, item.lat], zoom: 18, ...(view === '3d' ? { pitch: VIEW_3D.pitch } : {}) });
     openPopup(item, null, { focus: true });
 }
@@ -1162,9 +1191,9 @@ function diningTab() {
     const points = layers.dining.items;
     const halls = dining.halls
         .map((h) => {
-            const point = points.find((p) => hallFor(p) === h);
+            const point = pointForHall(h);
             const badge = `<span class="status-badge ${h.openNow ? 'open' : 'busy'}">${h.openNow ? 'Open now' : 'Closed now'}</span>`;
-            const meta = h.meals.length ? h.meals.map((m) => `${m.meal} ${m.hours}`) : ['Closed today'];
+            const meta = h.meals.length ? h.meals.map((m) => `${m.meal} ${clock12(m.hours)}`) : ['Closed today'];
             const url = esc(safeUrl(h.url));
             const title = point
                 ? `<button class="card-link" onclick="focusItem('dining','${esc(point.key)}')">${esc(h.name)}<span class="sr-only"> (show on map)</span></button>`
@@ -1244,6 +1273,7 @@ function chooseSearchResult(index) {
     const item = searchMatches[index];
     if (!item) return;
     closeSearch();
+    if (narrowScreen.matches) toggleSearchBar(false);
     focusItem(item.cat, item.key);
 }
 
@@ -1294,8 +1324,18 @@ function initSearch() {
         }
     });
     document.addEventListener('click', (e) => {
-        if (!e.target.closest('.search-container')) setSearchOpen(false);
+        if (!e.target.closest('.search-container') && !e.target.closest('#searchToggle')) setSearchOpen(false);
     });
+}
+
+/** Phones: show or hide the search bar under the header. */
+function toggleSearchBar(force) {
+    const header = document.querySelector('.header');
+    const open = force ?? !header.classList.contains('search-open');
+    header.classList.toggle('search-open', open);
+    document.getElementById('searchToggle').setAttribute('aria-expanded', String(open));
+    if (open) document.getElementById('searchInput').focus();
+    else setSearchOpen(false);
 }
 
 function closeSearch() {
@@ -1308,7 +1348,24 @@ function closeSearch() {
 const ROUTING = {
     walk: { url: 'https://routing.openstreetmap.de/routed-foot/route/v1/foot', label: 'Walk', verb: 'Walking', icon: '🚶', color: '#FFC627' },
     bike: { url: 'https://routing.openstreetmap.de/routed-bike/route/v1/bike', label: 'Bike', verb: 'Cycling', icon: '🚲', color: '#22c55e' },
+    drive: { url: 'https://routing.openstreetmap.de/routed-car/route/v1/driving', label: 'Drive', verb: 'Driving', icon: '🚗', color: '#60a5fa' },
 };
+// Beyond this straight-line distance, directions start in Drive mode unless the user picked a mode.
+const DRIVE_THRESHOLD_M = 3000;
+let directionsModeChosen = false;
+
+function metersBetween(a, b) {
+    const rad = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * rad;
+    const dLng = (b.lng - a.lng) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+    return 12_742_000 * Math.asin(Math.sqrt(h));
+}
+
+/** Where routes start: the user's location, or the campus center if the browser didn't share one. */
+function routeStart() {
+    return userLocated ? userPosition : campusArea?.center || TEMPE_CENTER;
+}
 let directionsMode = 'walk';
 let directionsTarget = null; // { cat, key } of the current destination
 
@@ -1348,10 +1405,15 @@ async function getDirections(cat, key) {
     const dest = findItem(cat, key);
     if (!dest || !Number.isFinite(dest.lat)) return;
     popup.remove();
+    const newTarget = directionsTarget?.cat !== cat || directionsTarget?.key !== key;
     directionsTarget = { cat, key };
+    const start = routeStart();
+    const far = metersBetween(start, dest) > DRIVE_THRESHOLD_M;
+    // A new destination far away starts in Drive mode, unless the user chose a mode.
+    if (newTarget && !directionsModeChosen) directionsMode = far ? 'drive' : 'walk';
     const mode = ROUTING[directionsMode];
     const seq = ++directionsSeq;
-    const url = `${mode.url}/${userPosition.lng},${userPosition.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
+    const url = `${mode.url}/${start.lng},${start.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
     try {
         const data = await getJson(url);
         if (seq !== directionsSeq) return; // a newer request replaced this one
@@ -1367,7 +1429,9 @@ async function getDirections(cat, key) {
         map.fitBounds(bounds, { padding, maxZoom: 18, animate: !reducedMotion.matches });
         document.getElementById('dirIcon').textContent = mode.icon;
         document.getElementById('dirModeLabel').textContent = mode.label;
-        document.getElementById('dirTo').textContent = `To ${dest.name}`;
+        const from = userLocated ? 'your location' : `the center of ${campus.label}`;
+        const farNote = far && directionsMode !== 'drive' ? ' It is far, so you may want to drive.' : '';
+        document.getElementById('dirTo').textContent = `From ${from} to ${dest.name}.${farNote}`;
         document.getElementById('dirDuration').textContent = formatDuration(route.duration);
         document.getElementById('dirDistance').textContent = formatDistance(route.distance);
         document.getElementById('dirSteps').innerHTML = route.legs[0].steps
@@ -1390,6 +1454,7 @@ let directionsSeq = 0;
 function setDirectionsMode(mode) {
     if (!ROUTING[mode]) return;
     directionsMode = mode;
+    directionsModeChosen = true;
     document.querySelectorAll('.directions-mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
     if (directionsTarget) getDirections(directionsTarget.cat, directionsTarget.key);
 }

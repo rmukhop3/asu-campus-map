@@ -13,7 +13,7 @@ An interactive map of Arizona State University's campuses, built on live ASU dat
 - 🍽 Today's dining hall hours and open/closed status from Sun Devil Dining (Tempe, Downtown Phoenix, Polytechnic and West Valley)
 - 🚌 Live ASU shuttle positions and next arrivals, refreshed every 20 seconds
 - 🔍 Search by building name or code (e.g. `COOR`, `Hayden Library`)
-- 🚶🚲 Walking and cycling directions (OSRM routing on OpenStreetMap data), with a Walk/Bike switch
+- 🚶🚲🚗 Walking, cycling and driving directions (OSRM routing on OpenStreetMap data). Destinations more than 3 km away start in Drive mode; without a shared location, routes start from the campus center
 - 🚲 Bike paths (OpenStreetMap cycleways), plus ASU bike parking and bike repair stations
 - ♿ Keyboard and screen-reader support: skip links, landmarks, ARIA tabs, an accessible search combobox, focusable map pins, a focus-trapped details dialog, WCAG AA contrast in both themes, and reduced-motion support
 
@@ -26,7 +26,7 @@ An interactive map of Arizona State University's campuses, built on live ASU dat
 | Dining hours | [Sun Devil Dining](https://asu.mydininghub.com/en) GraphQL API | `routes/api/dining.ts` |
 | Shuttles | Peak Transit, the feed behind the [ASU shuttle tracker](https://asu-shuttles.rider.peaktransit.com/) | `routes/api/shuttles.ts` |
 | Base map and bike paths | [OpenFreeMap](https://openfreemap.org) (OpenStreetMap data) and Esri World Imagery | Browser |
-| Walking and cycling routes | [FOSSGIS OSRM servers](https://routing.openstreetmap.de) | Browser |
+| Walking, cycling and driving routes | [FOSSGIS OSRM servers](https://routing.openstreetmap.de) | Browser |
 
 Events, dining and shuttles go through server routes because those services don't allow browser requests from other sites. The shuttle route also keeps Peak Transit's rider key on the server. Each route caches its upstream data: events for 15 minutes, dining hours for 30 minutes, shuttle positions for 15 seconds.
 

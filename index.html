@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ASU Interactive Campus Map - Tempe</title>
+    <title>ASU Campus Map - Tempe</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -1473,15 +1473,27 @@
                 left: -380px;
                 top: 64px;
                 height: calc(100vh - 64px);
-                z-index: 100;
-                transition: left 0.3s;
+                z-index: 1500; /* above the map's overlay controls (1000) */
+                transition: left 0.3s, visibility 0.3s;
+                visibility: hidden;
+                box-shadow: 4px 0 16px rgba(0, 0, 0, 0.4);
             }
             .sidebar.open {
                 left: 0;
+                visibility: visible;
             }
+            /* Search opens as a bar under the header from the header's search button. */
             .search-container {
                 display: none;
+                position: fixed;
+                top: 72px;
+                left: 12px;
+                right: 12px;
+                margin: 0;
+                max-width: none;
+                z-index: 1600;
             }
+            .header.search-open .search-container { display: block; }
             .map-stats {
                 flex-wrap: wrap;
                 width: 280px;
@@ -1575,19 +1587,22 @@
         h3.modal-section-title { margin: 0 0 10px; }
         .directions-header h2 { font-size: 15px; margin: 0; }
         .search-result-item[aria-selected="true"] { background: var(--dark-hover); }
-        .sidebar-toggle { display: none; }
+        .sidebar-toggle, .search-toggle { display: none; }
+        /* Toasts sit at the bottom center, away from the map controls. */
+        .toast-container { top: auto !important; right: auto !important; bottom: 24px; left: 50%; transform: translateX(-50%); align-items: center; }
         @media (max-width: 768px) {
-            .sidebar-toggle { display: flex; }
+            .sidebar-toggle, .search-toggle { display: flex; }
             .sidebar-edge { display: none; }
             .live-badge { display: none; }
             /* Phone header: logo icon, a picker that shrinks to fit, List and theme buttons. */
             .header { padding: 0 12px; gap: 8px; }
             .logo { flex: none; }
             h1.logo-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-            .campus-picker { margin-left: 0; flex: 1 1 auto; min-width: 0; }
+            .campus-picker { margin-left: 0; flex: 1 1 0; min-width: 0; }
             .campus-picker select { width: 100%; max-width: none; min-width: 0; text-overflow: ellipsis; }
             .header-actions { gap: 8px; flex: none; }
             .header-btn { padding: 8px 10px; }
+            .header-btn .btn-text { display: none; }
             /* Keep the map visible: no stat cards (the tabs carry the same numbers), compact controls. */
             .map-stats { display: none; }
             .map-type-switcher { top: 12px; left: 12px; right: auto; }
@@ -1634,7 +1649,8 @@
             <div class="search-results" id="searchResults" role="listbox" aria-label="Search results"></div>
         </div>
         <div class="header-actions">
-            <button class="header-btn sidebar-toggle" id="sidebarToggle" aria-controls="sidebar" aria-expanded="true" onclick="toggleSidebar()" title="Hide the list panel">☰ List</button>
+            <button class="header-btn search-toggle" id="searchToggle" aria-controls="searchInput" aria-expanded="false" aria-label="Search" onclick="toggleSearchBar()"><span aria-hidden="true">🔍</span></button>
+            <button class="header-btn sidebar-toggle" id="sidebarToggle" aria-controls="sidebar" aria-expanded="true" onclick="toggleSidebar()" title="Hide the list panel" aria-label="List of places"><span aria-hidden="true">☰</span><span class="btn-text" aria-hidden="true"> List</span></button>
             <div class="live-badge" title="Data loads live from ASU's public services">
                 <span class="live-dot" aria-hidden="true"></span>
                 <span>Live ASU data</span>
@@ -1708,6 +1724,7 @@
                 <div class="directions-modes" role="group" aria-label="Travel mode">
                     <button class="directions-mode" data-mode="walk" aria-pressed="true" onclick="setDirectionsMode('walk')"><span aria-hidden="true">🚶</span> Walk</button>
                     <button class="directions-mode" data-mode="bike" aria-pressed="false" onclick="setDirectionsMode('bike')"><span aria-hidden="true">🚲</span> Bike</button>
+                    <button class="directions-mode" data-mode="drive" aria-pressed="false" onclick="setDirectionsMode('drive')"><span aria-hidden="true">🚗</span> Drive</button>
                 </div>
                 <div class="directions-to" id="dirTo"></div>
                 <div class="directions-body">

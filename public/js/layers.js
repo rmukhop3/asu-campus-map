@@ -50,7 +50,7 @@ const CATEGORIES = [
         source: { type: 'api', url: '/api/events' },
     },
     {
-        id: 'parking', label: 'Parking', icon: '🅿️', color: '#64748b', group: 'Getting around',
+        id: 'parking', label: 'Parking', icon: '🅿️', color: '#64748b', group: 'Getting around', dense: true,
         source: { type: 'arcgis', url: `${WEB_LAYERS}/112` },
         toItem: (p) => ({ name: p.Name, subtitle: p.Type, description: p.Description }),
     },
@@ -78,7 +78,7 @@ const CATEGORIES = [
         toItem: (p) => ({ name: p.Name, subtitle: 'Valley Metro light rail station' }),
     },
     {
-        id: 'dart', label: 'DART stops', icon: '🚐', color: '#14b8a6', group: 'Getting around',
+        id: 'dart', label: 'DART stops', icon: '🚐', color: '#14b8a6', group: 'Getting around', dense: true,
         source: { type: 'arcgis', url: `${WEB_LAYERS}/118`, where: "Active='A'" },
         toItem: (p) => ({
             name: titleCase(p.BLDG_NAME) || 'DART stop',
@@ -101,7 +101,7 @@ const CATEGORIES = [
         }),
     },
     {
-        id: 'restroom', label: 'All-gender restrooms', icon: '🚻', color: '#f59e0b', group: 'Accessibility',
+        id: 'restroom', label: 'All-gender restrooms', icon: '🚻', color: '#f59e0b', group: 'Accessibility', dense: true,
         source: { type: 'arcgis', url: `${WEB_LAYERS}/85` },
     },
     {
