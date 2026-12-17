@@ -1,5 +1,6 @@
-// ASU building lookup on the official campus map's public ArcGIS layer.
+// ASU building lookup on the official campus map's public ArcGIS facilities layer.
 // Mirrors the matching in the AI platform's asu_campus_map tool: code first, then name words.
+import type { Campus } from './campuses';
 import { cached, fetchJson } from './util';
 
 const BUILDINGS_URL =
@@ -21,11 +22,11 @@ function titleCase(text: string): string {
   return text.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAsu\b/g, 'ASU');
 }
 
-/** Tempe campus buildings (campus code MC), cached for a day. */
-export function tempeBuildings(): Promise<Building[]> {
-  return cached('tempe-buildings', DAY_MS, async () => {
+/** Buildings of one campus, cached for a day. Skips buildings without real coordinates. */
+export function campusBuildings(campus: Campus): Promise<Building[]> {
+  return cached(`buildings-${campus.id}`, DAY_MS, async () => {
     const params = new URLSearchParams({
-      where: "BLDG_CAMPUS_CODE='MC'",
+      where: campus.where,
       outFields: 'BLDG_NAME,BLDG_CODE',
       outSR: '4326',
       resultRecordCount: '2000',
@@ -33,8 +34,10 @@ export function tempeBuildings(): Promise<Building[]> {
     });
     const body = await fetchJson(`${BUILDINGS_URL}?${params}`);
     if (body.error) throw new Error(body.error.message || 'building query failed');
+    const names = campus.nameIncludes;
     return (body.features || [])
-      .filter((f: any) => Number.isFinite(f.geometry?.x) && Number.isFinite(f.geometry?.y))
+      .filter((f: any) => Math.abs(f.geometry?.x) > 1 && Math.abs(f.geometry?.y) > 1)
+      .filter((f: any) => !names || names.some((n) => String(f.attributes.BLDG_NAME || '').toUpperCase().includes(n)))
       .map((f: any) => ({
         name: titleCase((f.attributes.BLDG_NAME || '').trim()),
         code: (f.attributes.BLDG_CODE || '').trim().toUpperCase(),

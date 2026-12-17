@@ -1,7 +1,8 @@
-// GET /api/dining: today's hours for the Tempe dining halls from Sun Devil Dining
+// GET /api/dining?campus=<id>: today's hours for a campus's dining halls from Sun Devil Dining
 // (asu.mydininghub.com). Its GraphQL API doesn't allow browser calls from other sites.
 // The query and hours parsing follow the AI platform's asu_dining tool.
 import { defineHandler } from 'void';
+import { campusById, type Campus } from '../../src/server/campuses';
 import { cached, fetchJson, phoenixNow } from '../../src/server/util';
 
 const API = 'https://api.elevate-dxp.com/api/mesh/c087f756-cc72-4649-a36f-3a41b700c519/graphql';
@@ -15,15 +16,6 @@ const HEADERS = {
   'magento-website-code': 'ch_asu',
   'magento-store-view-code': 'ch_asu_en',
   'magento-customer-group': 'b6589fc6ab0dc82cf12099d1c2d40ab994e8410c',
-};
-const CAMPUS = 'tempe-campus';
-const HALLS: Record<string, string> = {
-  'Barrett Dining Center': 'barrett-dining-center',
-  'Hassayampa Dining Hall': 'hassayampa-dining-hall',
-  'HIDA Dining Hall': 'hida-dining-hall',
-  'Manzanita Dining Hall': 'manzanita-dining-hall',
-  'Pitchforks Dining Hall': 'pitchforks-dining-hall',
-  'Tooker House Dining Hall': 'tooker-house-dining-hall',
 };
 const QUERY = `query($c:String!,$l:String!){getLocation(campusUrlKey:$c,locationUrlKey:$l){
 aemAttributes{name hoursOfOperation{schedule}}}}`;
@@ -82,32 +74,34 @@ function todaysMeals(schedule: Schedule[], day: ReturnType<typeof phoenixNow>) {
   return { scheduleName: entry?.name, meals };
 }
 
-async function loadHall(name: string, slug: string) {
-  const params = new URLSearchParams({ query: QUERY, variables: JSON.stringify({ c: CAMPUS, l: slug }) });
+async function loadHall(name: string, campusKey: string, slug: string) {
+  const params = new URLSearchParams({ query: QUERY, variables: JSON.stringify({ c: campusKey, l: slug }) });
   const body: any = await fetchJson(`${API}?${params}`, { headers: HEADERS });
   if (body.errors?.length) throw new Error(body.errors[0].message || 'GraphQL error');
   const schedule: Schedule[] = body.data?.getLocation?.aemAttributes?.hoursOfOperation?.schedule || [];
   const { scheduleName, meals } = todaysMeals(schedule, phoenixNow());
   return {
     name,
-    url: `${SITE}/${CAMPUS}/location/${slug}`,
+    url: `${SITE}/${campusKey}/location/${slug}`,
     schedule: scheduleName,
     openNow: meals.some((m) => m.open),
     meals,
   };
 }
 
-async function loadDining() {
-  const results = await Promise.allSettled(Object.entries(HALLS).map(([n, s]) => loadHall(n, s)));
+async function loadDining(campus: Campus) {
+  const entries = Object.entries(campus.diningHalls);
+  const results = await Promise.allSettled(entries.map(([name, [key, slug]]) => loadHall(name, key, slug)));
   const halls = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
-  if (!halls.length) throw new Error((results[0] as PromiseRejectedResult).reason?.message || 'no data');
-  return { asOf: new Date().toISOString(), date: phoenixNow().date, halls };
+  if (entries.length && !halls.length) throw new Error((results[0] as PromiseRejectedResult).reason?.message || 'no data');
+  return { asOf: new Date().toISOString(), campus: campus.id, date: phoenixNow().date, halls };
 }
 
 export const GET = defineHandler(async (c) => {
   try {
     // Cached per Phoenix date so "open now" is recomputed at least every 30 minutes.
-    const data = await cached(`dining-${phoenixNow().date}`, TTL_MS, loadDining);
+    const campus = campusById(c.req.query('campus'));
+    const data = await cached(`dining-${campus.id}-${phoenixNow().date}`, TTL_MS, () => loadDining(campus));
     c.header('Cache-Control', 'public, max-age=300');
     return data;
   } catch (error) {

@@ -1,9 +1,10 @@
-// GET /api/events: upcoming Tempe campus events from the ASU Events calendar (asuevents.asu.edu),
-// each matched to a campus building when its location names one.
+// GET /api/events?campus=<id>: upcoming events for one campus from the ASU Events calendar
+// (asuevents.asu.edu), each matched to a building of that campus when its location names one.
 // The calendar's JSON:API sends no CORS headers, so the browser can't call it directly.
 // The query follows the AI platform's asu_events tool.
 import { defineHandler } from 'void';
-import { matchBuilding, tempeBuildings } from '../../src/server/buildings';
+import { campusBuildings, matchBuilding, type Building } from '../../src/server/buildings';
+import { campusById, type Campus } from '../../src/server/campuses';
 import { cached, fetchJson, plain } from '../../src/server/util';
 
 const SITE = 'https://asuevents.asu.edu';
@@ -29,11 +30,12 @@ const FIELDS = [
 
 type Occurrence = { value: string; end_value?: string };
 
-function query(startSec: number, endSec: number): URLSearchParams {
-  return new URLSearchParams({
+function query(terms: string[], startSec: number, endSec: number): URLSearchParams {
+  const params = new URLSearchParams({
     'filter[status]': '1',
     'filter[field_asu_events_do_not_list]': '0',
-    'filter[field_asu_events_location.name]': 'Tempe campus',
+    'filter[loc][condition][path]': 'field_asu_events_location.name',
+    'filter[loc][condition][operator]': 'IN',
     // Starts in the window, or is still running at its start (long exhibits).
     'filter[win][group][conjunction]': 'OR',
     'filter[start][condition][path]': 'field_event_date.value',
@@ -53,6 +55,8 @@ function query(startSec: number, endSec: number): URLSearchParams {
     'fields[node--asu_event]': FIELDS,
     'fields[taxonomy_term--event_types]': 'name',
   });
+  terms.forEach((term, i) => params.set(`filter[loc][condition][value][${i}]`, term));
+  return params;
 }
 
 /** First occurrence that is still running or starts inside the window. */
@@ -66,12 +70,15 @@ function nextOccurrence(dates: Occurrence[], startMs: number, endMs: number): Oc
   return null;
 }
 
-async function loadEvents() {
+async function loadEvents(campus: Campus) {
   const now = Date.now();
+  if (!campus.eventTerms.length) {
+    return { asOf: new Date(now).toISOString(), campus: campus.id, windowDays: WINDOW_DAYS, truncated: false, events: [] };
+  }
   const endMs = now + WINDOW_DAYS * 86_400_000;
   const nodes: any[] = [];
   const names = new Map<string, string>();
-  let url: string | null = `${API}?${query(Math.floor(now / 1000), Math.floor(endMs / 1000))}`;
+  let url: string | null = `${API}?${query(campus.eventTerms, Math.floor(now / 1000), Math.floor(endMs / 1000))}`;
   let truncated = false;
   for (let page = 0; url; page++) {
     if (page === MAX_PAGES) {
@@ -84,9 +91,9 @@ async function loadEvents() {
     url = doc.links?.next?.href || null;
   }
 
-  let buildings: Awaited<ReturnType<typeof tempeBuildings>> = [];
+  let buildings: Building[] = [];
   try {
-    buildings = await tempeBuildings();
+    buildings = await campusBuildings(campus);
   } catch {
     // Events still list without pins when the map server is unreachable.
   }
@@ -97,7 +104,8 @@ async function loadEvents() {
     const occ = nextOccurrence(a.field_event_date, now, endMs);
     if (!occ) continue;
     const location = plain(a.field_event_location_title || a.field_venue_name, 160);
-    const building = matchBuilding(location, buildings);
+    // At a small site every event is at the site, so unmatched ones go to its first building.
+    const building = matchBuilding(location, buildings) || (campus.group !== 'Campuses' ? buildings[0] || null : null);
     const types = (node.relationships?.field_asu_events_event_type?.data || [])
       .map((r: any) => names.get(`${r.type}/${r.id}`))
       .filter(Boolean);
@@ -121,12 +129,13 @@ async function loadEvents() {
     });
   }
   events.sort((x, y) => x.start.localeCompare(y.start));
-  return { asOf: new Date(now).toISOString(), windowDays: WINDOW_DAYS, truncated, events };
+  return { asOf: new Date(now).toISOString(), campus: campus.id, windowDays: WINDOW_DAYS, truncated, events };
 }
 
 export const GET = defineHandler(async (c) => {
   try {
-    const data = await cached('events', TTL_MS, loadEvents);
+    const campus = campusById(c.req.query('campus'));
+    const data = await cached(`events-${campus.id}`, TTL_MS, () => loadEvents(campus));
     c.header('Cache-Control', 'public, max-age=300, s-maxage=900');
     return data;
   } catch (error) {

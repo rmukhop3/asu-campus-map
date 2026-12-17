@@ -1,4 +1,4 @@
-// ASU Tempe campus map: live data from ASU's campus map layers, ASU Events,
+// ASU campus map: live data from ASU's campus map layers, ASU Events,
 // Sun Devil Dining and the ASU shuttle tracker. Category config lives in layers.js.
 // One MapLibre map that switches between a 3D view (default) and a flat 2D view,
 // in light or dark mode.
@@ -30,7 +30,13 @@ const prefs = {
 let map, popup, userMarker, routeGeojson = null;
 let view = prefs.view; // '3d' | '2d'
 let mapType = 'roadmap'; // 'roadmap' | 'satellite' | 'hybrid'
-let userPosition = ASU_CENTER;
+const TEMPE_CENTER = { lat: 33.4185, lng: -111.934 };
+let userPosition = TEMPE_CENTER;
+let campuses = [FALLBACK_CAMPUS];
+let campus = FALLBACK_CAMPUS; // selected campus from /api/campuses
+let campusArea = null; // { bbox: [w, s, e, n], center, buildings: GeoJSON features }
+let campusReady = Promise.resolve(null);
+let campusSeq = 0; // bumps on every campus switch so stale responses are ignored
 const layers = {}; // category id -> { cfg, status, items, visible, error, geojson?, markers[] }
 let dining = null; // /api/dining response
 let shuttles = null; // /api/shuttles response
@@ -52,21 +58,24 @@ async function getJson(url) {
     return body;
 }
 
-function arcgisUrl(source) {
-    const params = new URLSearchParams({
-        where: source.where || '1=1',
-        outFields: source.outFields || '*',
-        outSR: '4326',
-        f: 'geojson',
-        resultRecordCount: '2000',
-    });
-    if (source.shape !== 'polygon') {
-        params.set('geometry', TEMPE_BBOX);
+/** ArcGIS GeoJSON query URL; `bbox` limits it to the campus area. */
+function arcgisUrl(url, { where = '1=1', outFields = '*', bbox } = {}) {
+    const params = new URLSearchParams({ where, outFields, outSR: '4326', f: 'geojson', resultRecordCount: '2000' });
+    if (bbox) {
+        params.set('geometry', bbox.join(','));
         params.set('geometryType', 'esriGeometryEnvelope');
         params.set('inSR', '4326');
         params.set('spatialRel', 'esriSpatialRelIntersects');
     }
-    return `${source.url}/query?${params}`;
+    return `${url}/query?${params}`;
+}
+
+/** Keep facilities of the selected campus: real coordinates and, for "off campus" sites, a name match. */
+function inCampus(feature) {
+    const name = String(feature.properties?.BLDG_NAME || '').toUpperCase();
+    if (campus.nameIncludes?.length && !campus.nameIncludes.some((n) => name.includes(n))) return false;
+    const [x, y] = feature.geometry?.type === 'Point' ? feature.geometry.coordinates : [polygonCenter(feature.geometry).lng, polygonCenter(feature.geometry).lat];
+    return Math.abs(x) > 1 && Math.abs(y) > 1;
 }
 
 /** Rough centre of a GeoJSON polygon or multipolygon (bounding-box midpoint). */
@@ -91,11 +100,10 @@ function initMap() {
     map = new maplibregl.Map({
         container: 'map',
         style: STYLES[prefs.theme],
-        center: [ASU_CENTER.lng, ASU_CENTER.lat],
+        center: [TEMPE_CENTER.lng, TEMPE_CENTER.lat],
         zoom: 16.2,
         ...(view === '3d' ? VIEW_3D : VIEW_2D),
         maxPitch: 75,
-        maxBounds: [[-112.2, 33.25], [-111.6, 33.65]],
         attributionControl: false,
     });
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
@@ -133,12 +141,104 @@ function initMap() {
 
     applyViewControls();
     updateThemeButton();
-    renderLegend();
-    for (const id of Object.keys(layers)) if (layers[id].visible) showCategory(id);
-    loadDining();
     initTabs();
     initSearch();
+    initCampusPicker();
+}
+
+// ========== CAMPUSES ==========
+async function initCampusPicker() {
+    try {
+        const data = await getJson('/api/campuses');
+        campuses = data.campuses?.length ? data.campuses : [FALLBACK_CAMPUS];
+    } catch (error) {
+        showToast('warning', 'Campus list unavailable', `Showing Tempe only. ${esc(error.message)}`);
+    }
+    const select = document.getElementById('campusSelect');
+    const groups = {};
+    for (const c of campuses) (groups[c.group] ||= []).push(c);
+    select.innerHTML = Object.entries(groups)
+        .map(([group, list]) => `<optgroup label="${esc(group)}">${list.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}</optgroup>`)
+        .join('');
+    select.addEventListener('change', () => selectCampus(select.value));
+    // Always start on Tempe unless the link names a campus (?campus=downtown).
+    const requested = new URLSearchParams(location.search).get('campus');
+    selectCampus(campuses.some((c) => c.id === requested) ? requested : FALLBACK_CAMPUS.id, { first: true });
+}
+
+async function selectCampus(id, { first = false } = {}) {
+    campus = campuses.find((c) => c.id === id) || campuses[0];
+    const seq = ++campusSeq;
+    document.getElementById('campusSelect').value = campus.id;
+    document.getElementById('searchInput').placeholder = `Search ${campus.label}: buildings, codes, events...`;
+    const url = new URL(location.href);
+    if (campus.id === FALLBACK_CAMPUS.id) url.searchParams.delete('campus');
+    else url.searchParams.set('campus', campus.id);
+    history.replaceState(null, '', url);
+
+    // Forget the previous campus's data. Shuttles cover every campus, so they stay.
+    popup?.remove();
+    closeDirections();
+    for (const layer of Object.values(layers)) {
+        if (layer.cfg.id === 'shuttle') continue;
+        clearPins(layer);
+        Object.assign(layer, { items: [], status: 'idle', error: null, geojson: null });
+        if (layer.cfg.dense) setSourceData(`cat-${layer.cfg.id}`, emptyFc());
+    }
+    setSourceData('asu-buildings', emptyFc());
+    dining = null;
+    campusArea = null;
+    renderLegend();
     renderSidebar();
+    updateStats();
+
+    campusReady = loadCampusArea(campus);
+    try {
+        const area = await campusReady;
+        if (seq !== campusSeq) return;
+        campusArea = area;
+        const angles = view === '3d' ? VIEW_3D : VIEW_2D;
+        const camera = map.cameraForBounds(area.fitBox, { padding: 60, maxZoom: 17, ...angles }) || {};
+        // Open close enough to see buildings, even on a spread-out campus.
+        const target = { ...camera, ...angles, zoom: Math.max(camera.zoom ?? 16, 15) };
+        if (first) map.jumpTo(target);
+        else map.flyTo({ ...target, duration: 1800 });
+    } catch (error) {
+        if (seq !== campusSeq) return;
+        showToast('warning', `${esc(campus.label)} unavailable`, `Couldn't load its buildings: ${esc(error.message)}`);
+    }
+    for (const lid of Object.keys(layers)) if (layers[lid].visible) showCategory(lid);
+    loadDining();
+}
+
+/** Building points of the campus, and the area they cover (for layer queries and the camera). */
+async function loadCampusArea(c) {
+    const src = layers.building.cfg.source;
+    const data = await getJson(arcgisUrl(src.centersUrl, { where: c.where, outFields: src.outFields }));
+    const buildings = (data.features || []).filter(inCampus);
+    if (!buildings.length) throw new Error('no mapped buildings');
+    const xs = buildings.map((f) => f.geometry.coordinates[0]).sort((a, b) => a - b);
+    const ys = buildings.map((f) => f.geometry.coordinates[1]).sort((a, b) => a - b);
+    // Trim the outer 2% so a stray building doesn't stretch the campus area.
+    const trim = buildings.length >= 50 ? Math.floor(buildings.length * 0.02) : 0;
+    const [w, e] = [xs[trim], xs[xs.length - 1 - trim]];
+    const [s, n] = [ys[trim], ys[ys.length - 1 - trim]];
+    const pad = 0.004; // about 400 m, to take in parking, stops and fountains around the edge
+    // The camera frames the central 80% of buildings.
+    const core = buildings.length >= 10 ? Math.floor(buildings.length * 0.1) : 0;
+    const fitBox = [[xs[core], ys[core]], [xs[xs.length - 1 - core], ys[ys.length - 1 - core]]];
+    return {
+        buildings,
+        bbox: [w - pad, s - pad, e + pad, n + pad],
+        fitBox,
+        center: { lng: (fitBox[0][0] + fitBox[1][0]) / 2, lat: (fitBox[0][1] + fitBox[1][1]) / 2 },
+    };
+}
+
+function nearCampus(lat, lng) {
+    if (!campusArea) return false;
+    const [w, s, e, n] = campusArea.bbox;
+    return lng >= w && lng <= e && lat >= s && lat <= n;
 }
 
 function addUserMarker() {
@@ -319,16 +419,32 @@ async function loadCategory(id) {
     if (layer.status === 'loading' || layer.status === 'ready') return;
     layer.status = 'loading';
     renderLegend();
+    const seq = campusSeq;
     try {
         const { source } = layer.cfg;
-        if (source.type === 'arcgis') buildArcgisItems(layer, (await getJson(arcgisUrl(source))).features || []);
-        else if (id === 'event') buildEventItems(layer, await getJson(source.url));
+        let load;
+        if (id === 'shuttle') load = getJson(source.url);
+        else if (id === 'event') load = campus.hasEvents ? getJson(`${source.url}?campus=${encodeURIComponent(campus.id)}`) : Promise.resolve({ events: [] });
+        else {
+            const area = await campusReady;
+            if (seq !== campusSeq) return;
+            load =
+                source.type === 'buildings'
+                    ? getJson(arcgisUrl(source.footprintsUrl, { where: campus.where, outFields: 'BLDG_CODE,BLDG_NAME' }))
+                    : getJson(arcgisUrl(source.url, { where: source.where, bbox: area.bbox }));
+        }
+        const data = await load;
+        if (seq !== campusSeq && id !== 'shuttle') return; // the campus changed while loading
+        if (source.type === 'buildings') buildBuildingItems(layer, campusArea?.buildings || [], (data.features || []).filter(inCampus));
+        else if (source.type === 'arcgis') buildArcgisItems(layer, data.features || []);
+        else if (id === 'event') buildEventItems(layer, data);
         else if (id === 'shuttle') {
-            shuttles = await getJson(source.url);
+            shuttles = data;
             buildShuttleItems(layer);
         }
         layer.status = 'ready';
     } catch (error) {
+        if (seq !== campusSeq && id !== 'shuttle') return;
         layer.status = 'error';
         layer.error = error.message;
         showToast('warning', `${esc(layer.cfg.label)} unavailable`, esc(error.message));
@@ -344,7 +460,6 @@ function buildArcgisItems(layer, features) {
     const seen = new Set();
     clearPins(layer);
     layer.items = [];
-    const polygons = [];
     for (const f of features) {
         const p = f.properties || {};
         if (String(p.Private) === '1' || String(p.Visible) === '0' || !f.geometry) continue;
@@ -358,27 +473,60 @@ function buildArcgisItems(layer, features) {
             description: plain(info.description),
             details: (info.details || []).filter(Boolean).map(plain),
         };
-        if (cfg.source.shape === 'polygon') {
-            Object.assign(item, polygonCenter(f.geometry));
-            const ft = Number(p.BLDG_HEIGHT_FT) || 0;
-            polygons.push({ ...f, properties: { key: item.key, height_ft: ft > 0 ? ft : BUILDING_DEFAULT_FT } });
-        } else {
-            const [lng, lat] = f.geometry.coordinates || [];
-            if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-            const dedupe = `${item.name.toLowerCase()}|${lat.toFixed(5)}|${lng.toFixed(5)}`;
-            if (seen.has(dedupe)) continue;
-            seen.add(dedupe);
-            Object.assign(item, { lat, lng });
-            if (!cfg.dense) addPin(layer, item, cfg.icon, cfg.color, 30);
-        }
+        const [lng, lat] = f.geometry.coordinates || [];
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) < 1) continue;
+        const dedupe = `${item.name.toLowerCase()}|${lat.toFixed(5)}|${lng.toFixed(5)}`;
+        if (seen.has(dedupe)) continue;
+        seen.add(dedupe);
+        Object.assign(item, { lat, lng });
+        if (!cfg.dense) addPin(layer, item, cfg.icon, cfg.color, 30);
         layer.items.push(item);
     }
     layer.items.sort((a, b) => a.name.localeCompare(b.name));
-    if (cfg.source.shape === 'polygon') {
-        layer.geojson = { type: 'FeatureCollection', features: polygons };
-        setSourceData('asu-buildings', layer.geojson);
-    }
     if (cfg.dense) setSourceData(`cat-${cfg.id}`, pointsFc(layer));
+}
+
+/** Buildings: one item per building point; footprints drawn where ASU has one, else a small square. */
+function buildBuildingItems(layer, points, footprints) {
+    const { cfg } = layer;
+    const byCode = new Map();
+    layer.items = points.map((f, i) => {
+        const p = f.properties || {};
+        const info = cfg.toItem(p);
+        const [lng, lat] = f.geometry.coordinates;
+        const ft = Number(p.BLDG_HEIGHT_FT) || 0;
+        const item = {
+            key: `building-${i}`,
+            cat: 'building',
+            name: plain(info.name) || 'ASU building',
+            code: info.code,
+            subtitle: plain(info.subtitle),
+            description: '',
+            details: info.details.filter(Boolean).map(plain),
+            lat,
+            lng,
+            heightFt: ft > 0 ? ft : BUILDING_DEFAULT_FT,
+        };
+        if (item.code) byCode.set(item.code.toUpperCase(), item);
+        return item;
+    });
+    const drawn = new Set();
+    const shapes = [];
+    for (const f of footprints) {
+        const item = byCode.get(String(f.properties?.BLDG_CODE || '').trim().toUpperCase());
+        if (!item) continue;
+        drawn.add(item.key);
+        shapes.push({ type: 'Feature', geometry: f.geometry, properties: { key: item.key, height_ft: item.heightFt } });
+    }
+    const d = 0.00012; // about 12 m: stand-in footprint for buildings ASU hasn't drawn
+    for (const item of layer.items) {
+        if (drawn.has(item.key)) continue;
+        const ring = [[item.lng - d, item.lat - d], [item.lng + d, item.lat - d], [item.lng + d, item.lat + d], [item.lng - d, item.lat + d], [item.lng - d, item.lat - d]];
+        shapes.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: { key: item.key, height_ft: item.heightFt } });
+    }
+    layer.items.sort((a, b) => a.name.localeCompare(b.name));
+    layer.geojson = { type: 'FeatureCollection', features: shapes };
+    setSourceData('asu-buildings', layer.geojson);
 }
 
 function buildEventItems(layer, data) {
@@ -475,7 +623,10 @@ async function refreshShuttles() {
 
 async function loadDining() {
     try {
-        dining = await getJson('/api/dining');
+        const seq = campusSeq;
+        const data = campus.hasDiningHalls ? await getJson(`/api/dining?campus=${encodeURIComponent(campus.id)}`) : { halls: [] };
+        if (seq !== campusSeq) return;
+        dining = data;
     } catch (error) {
         dining = { error: error.message, halls: [] };
     }
@@ -724,7 +875,7 @@ function exploreTab() {
                 let body;
                 if (layer.status === 'loading' || layer.status === 'idle') body = emptyState('Loading live data…');
                 else if (layer.status === 'error') body = emptyState(`Couldn't load: ${layer.error}`);
-                else if (!layer.items.length) body = emptyState('Nothing listed on the Tempe campus.');
+                else if (!layer.items.length) body = emptyState(`Nothing listed at ${campus.label}.`);
                 else {
                     const shown = expanded.has(cfg.id) ? layer.items : layer.items.slice(0, 5);
                     body = shown
@@ -749,7 +900,8 @@ function exploreTab() {
 function eventsTab() {
     const layer = layers.event;
     if (layer.status !== 'ready') return emptyState(layer.status === 'error' ? `Couldn't load events: ${layer.error}` : 'Loading ASU events…');
-    if (!layer.items.length) return emptyState('No Tempe campus events in the next 30 days.');
+    if (!campus.hasEvents) return emptyState(`ASU Events doesn't list events for ${campus.label}.`);
+    if (!layer.items.length) return emptyState(`No ${campus.label} events in the next 30 days.`);
     const byDay = new Map();
     for (const item of layer.items) {
         const e = item.event;
@@ -794,8 +946,11 @@ function diningTab() {
         })
         .join('');
     const others = layers.dining.status === 'ready' ? points.filter((p) => !hallFor(p)) : [];
+    const hallsSection = campus.hasDiningHalls
+        ? `<div class="section"><div class="section-header"><div class="section-title">🍽️ Dining halls today</div></div>${halls}</div>`
+        : emptyState(`Sun Devil Dining has no dining hall at ${campus.label}.`);
     return (
-        `<div class="section"><div class="section-header"><div class="section-title">🍽️ Dining halls today</div></div>${halls}</div>` +
+        hallsSection +
         (others.length ? `<div class="section"><div class="section-header"><div class="section-title">☕ Other places to eat</div></div>${others.map((p) => card(p)).join('')}</div>` : '') +
         `<p class="source-note">Hours from <a href="https://asu.mydininghub.com/en" target="_blank" rel="noopener">Sun Devil Dining</a>.</p>`
     );
@@ -813,11 +968,11 @@ function shuttlesTab() {
             </div>`,
         )
         .join('');
-    const tempe = layer.items.filter((s) => Math.abs(s.lat - ASU_CENTER.lat) < 0.03 && Math.abs(s.lng - ASU_CENTER.lng) < 0.03);
-    const stops = tempe.map((s) => card(s, { meta: s.details })).join('') || emptyState('No shuttle stops on the Tempe campus.');
+    const here = layer.items.filter((s) => nearCampus(s.lat, s.lng));
+    const stops = here.map((s) => card(s, { meta: s.details })).join('') || emptyState(`No ASU shuttle stops at ${campus.label}.`);
     return (
         `<div class="section"><div class="section-header"><div class="section-title">🚌 Routes</div></div>${routes}</div>` +
-        `<div class="section"><div class="section-header"><div class="section-title">🚏 Tempe stops: next arrivals</div></div>${stops}</div>` +
+        `<div class="section"><div class="section-header"><div class="section-title">🚏 ${esc(campus.label)} stops: next arrivals</div></div>${stops}</div>` +
         `<p class="source-note">Live from the <a href="${esc(safeUrl(shuttles.trackerUrl))}" target="_blank" rel="noopener">ASU shuttle tracker</a>, as of ${esc(phoenixTime(shuttles.asOf, { hour: 'numeric', minute: '2-digit', second: '2-digit' }))}. Updates every 20 seconds.</p>`
     );
 }

@@ -1478,6 +1478,20 @@
         .search-empty { padding: 16px; text-align: center; color: var(--text-muted); font-size: 13px; }
         .info-window a.btn { text-decoration: none; margin-top: 6px; }
         .card-actions a.card-btn { text-align: center; text-decoration: none; display: block; }
+        .campus-picker {
+            display: flex; align-items: center; gap: 6px; margin-left: 24px; padding: 0 10px;
+            height: 40px; border-radius: 10px; background: var(--dark-card); border: 1px solid var(--dark-border);
+            cursor: pointer; flex: none;
+        }
+        .campus-picker:hover, .campus-picker:focus-within { border-color: var(--asu-gold); }
+        .campus-picker select {
+            appearance: none; -webkit-appearance: none; background: transparent; border: none; outline: none;
+            color: var(--text-primary); font: 600 14px 'Outfit', sans-serif; cursor: pointer; max-width: 240px;
+            padding-right: 18px;
+            background-image: linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%), linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%);
+            background-position: right 6px center, right 1px center; background-size: 5px 5px; background-repeat: no-repeat;
+        }
+        .campus-picker select option, .campus-picker select optgroup { background: var(--dark-card); color: var(--text-primary); }
         .view-toggle { font-weight: 700; font-size: 12px; }
         .theme-btn { font-size: 16px; padding: 8px 12px; }
     </style>
@@ -1498,6 +1512,12 @@
             <div class="logo-icon">ASU</div>
             <div class="logo-text">Campus<span>Map</span></div>
         </div>
+        <label class="campus-picker" title="Choose an ASU campus or location">
+            <span class="campus-picker-icon">📍</span>
+            <select id="campusSelect" aria-label="Campus">
+                <option value="tempe">Tempe</option>
+            </select>
+        </label>
         <div class="search-container">
             <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8"></circle>

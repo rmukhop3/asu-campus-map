@@ -1,9 +1,10 @@
 // Map categories and where their data comes from.
 // ArcGIS layers are ASU's official campus map layers (asu.edu/about/map), fetched live in the browser.
-// "api" sources are this app's server routes in routes/api/.
+// "api" sources are this app's server routes in routes/api/. Every source is filtered to the
+// campus picked in the header.
 
-const ASU_CENTER = { lat: 33.4185, lng: -111.934 };
-const TEMPE_BBOX = '-111.948,33.408,-111.918,33.432'; // lon/lat envelope around the Tempe campus
+// Campuses come from GET /api/campuses; this is the fallback if that request fails.
+const FALLBACK_CAMPUS = { id: 'tempe', label: 'Tempe', group: 'Campuses', where: "BLDG_CAMPUS_CODE='MC'", nameIncludes: [], hasEvents: true, hasDiningHalls: true };
 const ARCGIS = 'https://gisprodportal.asu.edu/server/rest/services';
 const WEB_LAYERS = `${ARCGIS}/CampusLayers/Campus_Map_Web_Layers/FeatureServer`;
 const OFFICIAL_MAP_URL = 'https://www.asu.edu/about/map';
@@ -17,10 +18,12 @@ const yes = (v) => String(v || '').trim().toUpperCase() === 'Y';
 const CATEGORIES = [
     {
         id: 'building', label: 'Buildings', icon: '🏛️', color: '#8C1D40', group: 'Campus', defaultOn: true,
+        // Building points (every building, used for the list, search and campus area) and
+        // footprints (drawn on the map); both filtered by the selected campus.
         source: {
-            type: 'arcgis', shape: 'polygon',
-            url: `${ARCGIS}/University_Facilities/FeatureServer/1`,
-            where: "BLDG_CAMPUS_CODE='MC'",
+            type: 'buildings',
+            centersUrl: `${ARCGIS}/University_Facilities/FeatureServer/0`,
+            footprintsUrl: `${ARCGIS}/University_Facilities/FeatureServer/1`,
             outFields: 'BLDG_NAME,BLDG_CODE,BLDG_ADDRESS,BLDG_HEIGHT_FT,BLDG_HISTORICAL,BLDG_GSF',
         },
         toItem: (p) => ({

@@ -1,15 +1,16 @@
 # ASU Campus Map
 
-An interactive map of Arizona State University's Tempe campus, built on live ASU data. No API keys are needed.
+An interactive map of Arizona State University's campuses, built on live ASU data. No API keys are needed.
 
 ## Features
 
+- 📍 Campus picker: Tempe (default), Downtown Phoenix, Polytechnic and West Valley, plus SkySong, the ASU California Center, the Washington, D.C. center, Research Park, the Chandler Innovation Center, Health Futures Center, Kerr Cultural Center, Phoenix Municipal Stadium and Tontozona. Link to one with `?campus=<id>` (ids are in `src/server/campuses.ts`)
 - 🏙 3D campus view by default (MapLibre), using ASU's official building footprints and heights, with a one-click switch to a flat 2D map
 - 🌗 Light and dark mode (follows the system setting until you choose); both choices are remembered
 - 🛰 Map, satellite and hybrid base maps (OpenFreeMap and Esri imagery)
 - 🏛 Buildings, libraries, dining, parking, light rail, DART stops, accessible entrances, all-gender restrooms, drinking fountains, emergency call boxes, AEDs and campus police from the official ASU campus map
-- 🎉 Upcoming Tempe campus events from ASU Events, pinned to their buildings
-- 🍽 Today's dining hall hours and open/closed status from Sun Devil Dining
+- 🎉 Upcoming events for the selected campus from ASU Events, pinned to their buildings
+- 🍽 Today's dining hall hours and open/closed status from Sun Devil Dining (Tempe, Downtown Phoenix, Polytechnic and West Valley)
 - 🚌 Live ASU shuttle positions and next arrivals, refreshed every 20 seconds
 - 🔍 Search by building name or code (e.g. `COOR`, `Hayden Library`)
 - 🚶 Walking directions (OSRM foot routing on OpenStreetMap data)
@@ -57,11 +58,12 @@ npm run deploy                          # void deploy
 │   ├── layers.js         # Map categories and their ASU data sources
 │   └── app.js            # Map app
 ├── routes/api/           # Server routes (Void file-based routing)
-│   ├── events.ts         # GET /api/events
-│   ├── dining.ts         # GET /api/dining
+│   ├── campuses.ts       # GET /api/campuses (campus picker list)
+│   ├── events.ts         # GET /api/events?campus=<id>
+│   ├── dining.ts         # GET /api/dining?campus=<id>
 │   ├── shuttles.ts       # GET /api/shuttles
 │   └── health.ts         # GET /api/health
-├── src/server/           # Shared server helpers (caching, building matching)
+├── src/server/           # Server helpers: campus list, caching, building matching
 ├── vite.config.ts        # Vite + voidPlugin(), two HTML entry pages
 └── void.config.ts        # Void project config
 ```
