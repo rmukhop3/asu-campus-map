@@ -1,24 +1,49 @@
 // ASU Tempe campus map: live data from ASU's campus map layers, ASU Events,
 // Sun Devil Dining and the ASU shuttle tracker. Category config lives in layers.js.
+// One MapLibre map that switches between a 3D view (default) and a flat 2D view,
+// in light or dark mode.
+
+// ========== SETTINGS ==========
+const STYLES = {
+    dark: 'https://tiles.openfreemap.org/styles/dark',
+    light: 'https://tiles.openfreemap.org/styles/positron',
+};
+const ESRI_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const VIEW_3D = { pitch: 60, bearing: -20 };
+const VIEW_2D = { pitch: 0, bearing: 0 };
+const FT_TO_M = 0.3048;
+const SHUTTLE_REFRESH_MS = 20_000;
+const BUILDING_DEFAULT_FT = 40; // used when ASU's layer has no recorded height
+
+const prefs = {
+    get view() {
+        const fromUrl = new URLSearchParams(location.search).get('view');
+        if (fromUrl === '2d' || fromUrl === '3d') return fromUrl;
+        return localStorage.getItem('asu-map-view') || '3d';
+    },
+    get theme() {
+        return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+    },
+};
 
 // ========== STATE ==========
-let map, baseLayers = {}, currentBase, userMarker, userCircle, routeLayer;
+let map, popup, userMarker, routeGeojson = null;
+let view = prefs.view; // '3d' | '2d'
+let mapType = 'roadmap'; // 'roadmap' | 'satellite' | 'hybrid'
 let userPosition = ASU_CENTER;
-const layers = {}; // category id -> { cfg, group, status: 'idle'|'loading'|'ready'|'error', items, error }
+const layers = {}; // category id -> { cfg, status, items, visible, error, geojson?, markers[] }
 let dining = null; // /api/dining response
 let shuttles = null; // /api/shuttles response
+let busMarkers = [];
 let shuttleTimer = null;
-const SHUTTLE_REFRESH_MS = 20_000;
 
 // ========== HELPERS ==========
 const esc = (v) =>
     String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const plain = (v) => String(v ?? '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 const safeUrl = (u) => (/^https:\/\//i.test(String(u || '')) ? String(u) : '');
-const toLatLng = (p) => [p.lat, p.lng];
-const words = (s) => new Set((String(s || '').toLowerCase().match(/[a-z0-9]+/g) || []));
-const phoenixTime = (iso, opts) =>
-    new Date(iso).toLocaleString('en-US', { timeZone: 'America/Phoenix', ...opts });
+const words = (s) => new Set(String(s || '').toLowerCase().match(/[a-z0-9]+/g) || []);
+const phoenixTime = (iso, opts) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Phoenix', ...opts });
 
 async function getJson(url) {
     const res = await fetch(url, { signal: AbortSignal.timeout(25_000) });
@@ -44,77 +69,248 @@ function arcgisUrl(source) {
     return `${source.url}/query?${params}`;
 }
 
+/** Rough centre of a GeoJSON polygon or multipolygon (bounding-box midpoint). */
+function polygonCenter(geometry) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const walk = (c) => {
+        if (typeof c[0] === 'number') {
+            minX = Math.min(minX, c[0]); maxX = Math.max(maxX, c[0]);
+            minY = Math.min(minY, c[1]); maxY = Math.max(maxY, c[1]);
+        } else c.forEach(walk);
+    };
+    walk(geometry.coordinates);
+    return { lng: (minX + maxX) / 2, lat: (minY + maxY) / 2 };
+}
+
 // ========== MAP SETUP ==========
 function initMap() {
-    map = L.map('map', { zoomControl: false, preferCanvas: true }).setView(toLatLng(ASU_CENTER), 16);
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
-
-    const esriAttr = 'Imagery &copy; Esri, Maxar, Earthstar Geographics';
-    const esri = (path) =>
-        L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${path}/MapServer/tile/{z}/{y}/{x}`, {
-            maxZoom: 19,
-            attribution: esriAttr,
-        });
-    baseLayers = {
-        roadmap: L.maplibreGL({
-            style: 'https://tiles.openfreemap.org/styles/dark',
-            attribution:
-                '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors',
-        }),
-        satellite: esri('World_Imagery'),
-        hybrid: L.layerGroup([esri('World_Imagery'), esri('Reference/World_Transportation'), esri('Reference/World_Boundaries_and_Places')]),
-    };
-    currentBase = baseLayers.roadmap.addTo(map);
-    map.attributionControl.addAttribution(`Campus data &copy; <a href="${OFFICIAL_MAP_URL}" target="_blank">Arizona State University</a>`);
-
-    // Buildings sit under the point layers.
-    map.createPane('buildings').style.zIndex = 350;
-
     for (const cfg of CATEGORIES) {
-        layers[cfg.id] = { cfg, group: L.layerGroup(), status: 'idle', items: [], visible: !!cfg.defaultOn };
+        layers[cfg.id] = { cfg, status: 'idle', items: [], visible: !!cfg.defaultOn, markers: [] };
     }
+
+    map = new maplibregl.Map({
+        container: 'map',
+        style: STYLES[prefs.theme],
+        center: [ASU_CENTER.lng, ASU_CENTER.lat],
+        zoom: 16.2,
+        ...(view === '3d' ? VIEW_3D : VIEW_2D),
+        maxPitch: 75,
+        maxBounds: [[-112.2, 33.25], [-111.6, 33.65]],
+        attributionControl: false,
+    });
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+    map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
+    map.addControl(
+        new maplibregl.AttributionControl({
+            compact: true,
+            customAttribution: `Campus data &copy; <a href="${OFFICIAL_MAP_URL}" target="_blank">Arizona State University</a> · Imagery &copy; Esri`,
+        }),
+        'bottom-right',
+    );
+    popup = new maplibregl.Popup({ closeButton: true, maxWidth: '300px', offset: 18 });
+    // Start the attribution collapsed to the (i) button so it doesn't cover the map.
+    map.once('load', () => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
+
+    // The OpenFreeMap styles reference a few pattern images they don't ship; use a blank image.
+    map.on('styleimagemissing', (e) => {
+        if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) });
+    });
+    // Runs on the first load and again after every theme (style) change.
+    map.on('style.load', addAppLayers);
+    bindLayerEvents();
 
     if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
             (pos) => {
                 userPosition = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-                addUserMarker(userPosition);
+                addUserMarker();
             },
-            () => addUserMarker(ASU_CENTER),
+            () => addUserMarker(),
         );
     } else {
-        addUserMarker(ASU_CENTER);
+        addUserMarker();
     }
 
+    applyViewControls();
+    updateThemeButton();
     renderLegend();
     for (const id of Object.keys(layers)) if (layers[id].visible) showCategory(id);
-    // Dining hours feed the dining popups and the Dining tab.
     loadDining();
     initTabs();
     initSearch();
     renderSidebar();
 }
 
-function addUserMarker(pos) {
-    if (userMarker) {
-        userMarker.setLatLng(toLatLng(pos));
-        userCircle.setLatLng(toLatLng(pos));
-        return;
+function addUserMarker() {
+    if (!userMarker) {
+        const el = document.createElement('div');
+        el.className = 'user-dot';
+        el.title = 'You are here';
+        userMarker = new maplibregl.Marker({ element: el });
     }
-    userCircle = L.circle(toLatLng(pos), { radius: 40, color: '#FFC627', opacity: 0.3, weight: 1, fillColor: '#FFC627', fillOpacity: 0.15 }).addTo(map);
-    userMarker = L.circleMarker(toLatLng(pos), { radius: 9, color: '#fff', weight: 3, fillColor: '#FFC627', fillOpacity: 1 })
-        .bindTooltip('You are here')
-        .addTo(map);
+    userMarker.setLngLat([userPosition.lng, userPosition.lat]).addTo(map);
 }
 
-function pinIcon(icon, color, size = 30) {
-    return L.divIcon({
-        className: 'asu-pin',
-        html: `<div class="asu-pin-bubble" style="background:${color};width:${size}px;height:${size}px;font-size:${Math.round(size / 2)}px">${icon}</div>`,
-        iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2],
-        popupAnchor: [0, -size / 2],
+/** Base-map tweaks and app layers; called whenever the style (re)loads. */
+function addAppLayers() {
+    const style = map.getStyle();
+    const firstSymbol = style.layers.find((l) => l.type === 'symbol')?.id;
+    const light = prefs.theme === 'light';
+
+    // Satellite imagery: under the labels for "hybrid", over everything for "satellite".
+    map.addSource('esri-imagery', { type: 'raster', tiles: [ESRI_IMAGERY], tileSize: 256, maxzoom: 19 });
+    map.addLayer({ id: 'imagery-hybrid', type: 'raster', source: 'esri-imagery', layout: { visibility: 'none' } }, firstSymbol);
+    map.addLayer({ id: 'imagery-satellite', type: 'raster', source: 'esri-imagery', layout: { visibility: 'none' } });
+
+    // OpenStreetMap buildings as context: extruded in 3D, flat in 2D.
+    map.addLayer({
+        id: 'context-3d',
+        type: 'fill-extrusion',
+        source: 'openmaptiles',
+        'source-layer': 'building',
+        minzoom: 13,
+        paint: {
+            'fill-extrusion-color': light ? '#d9d9de' : '#2a2a30',
+            'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6],
+            'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+            'fill-extrusion-opacity': 0.85,
+        },
     });
+
+    // ASU buildings (official footprints and heights).
+    map.addSource('asu-buildings', { type: 'geojson', data: layers.building.geojson || emptyFc(), promoteId: 'key' });
+    const maroonToGold = ['interpolate', ['linear'], ['get', 'height_ft'], 0, light ? '#b4426a' : '#5b1a33', 60, '#8C1D40', 120, '#FFC627'];
+    map.addLayer({
+        id: 'asu-buildings-fill',
+        type: 'fill',
+        source: 'asu-buildings',
+        paint: { 'fill-color': '#8C1D40', 'fill-opacity': light ? 0.35 : 0.3 },
+    });
+    map.addLayer({
+        id: 'asu-buildings-line',
+        type: 'line',
+        source: 'asu-buildings',
+        paint: { 'line-color': '#8C1D40', 'line-width': 1.4 },
+    });
+    map.addLayer({
+        id: 'asu-buildings-3d',
+        type: 'fill-extrusion',
+        source: 'asu-buildings',
+        paint: {
+            'fill-extrusion-color': maroonToGold,
+            'fill-extrusion-height': ['*', ['get', 'height_ft'], FT_TO_M],
+            'fill-extrusion-base': 0,
+            'fill-extrusion-opacity': 0.95,
+        },
+    });
+
+    // Walking route.
+    map.addSource('route', { type: 'geojson', data: routeGeojson || emptyFc() });
+    map.addLayer({
+        id: 'route-line',
+        type: 'line',
+        source: 'route',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#FFC627', 'line-width': 5, 'line-opacity': 0.9 },
+    });
+
+    // Dense point categories as circle layers (hundreds of points).
+    for (const layer of Object.values(layers)) {
+        if (!layer.cfg.dense) continue;
+        map.addSource(`cat-${layer.cfg.id}`, { type: 'geojson', data: pointsFc(layer) });
+        map.addLayer({
+            id: `cat-${layer.cfg.id}`,
+            type: 'circle',
+            source: `cat-${layer.cfg.id}`,
+            paint: {
+                'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 3, 18, 7],
+                'circle-color': layer.cfg.color,
+                'circle-stroke-color': light ? '#ffffff' : '#111111',
+                'circle-stroke-width': 1.5,
+            },
+        });
+    }
+
+    applyMapType();
+    applyLayerVisibility();
+}
+
+const emptyFc = () => ({ type: 'FeatureCollection', features: [] });
+const pointsFc = (layer) => ({
+    type: 'FeatureCollection',
+    features: layer.items
+        .filter((i) => Number.isFinite(i.lat))
+        .map((i) => ({ type: 'Feature', properties: { key: i.key }, geometry: { type: 'Point', coordinates: [i.lng, i.lat] } })),
+});
+
+function setSourceData(id, data) {
+    const source = map.getSource(id);
+    if (source) source.setData(data);
+}
+
+function setVisibility(layerId, visible) {
+    if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
+}
+
+/** Show or hide map layers and markers to match the categories, the view and the map type. */
+function applyLayerVisibility() {
+    const is3d = view === '3d';
+    const buildings = layers.building.visible;
+    setVisibility('asu-buildings-3d', buildings && is3d);
+    setVisibility('asu-buildings-fill', buildings && !is3d);
+    setVisibility('asu-buildings-line', buildings && !is3d);
+    setVisibility('context-3d', is3d && mapType !== 'satellite');
+    setVisibility('building', !is3d); // the style's flat OSM buildings
+    for (const layer of Object.values(layers)) {
+        if (layer.cfg.dense) setVisibility(`cat-${layer.cfg.id}`, layer.visible);
+    }
+}
+
+function applyMapType() {
+    setVisibility('imagery-hybrid', mapType === 'hybrid');
+    setVisibility('imagery-satellite', mapType === 'satellite');
+    applyLayerVisibility();
+}
+
+/** Clicks on GeoJSON layers; registered once and kept across style changes. */
+function bindLayerEvents() {
+    const clickable = ['asu-buildings-3d', 'asu-buildings-fill', ...CATEGORIES.filter((c) => c.dense).map((c) => `cat-${c.id}`)];
+    for (const id of clickable) {
+        map.on('click', id, (e) => {
+            const key = e.features?.[0]?.properties?.key;
+            const cat = id.startsWith('asu-buildings') ? 'building' : id.slice(4);
+            const item = findItem(cat, key);
+            if (item) openPopup(item, e.lngLat);
+        });
+        map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer'));
+        map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''));
+    }
+}
+
+function pinElement(icon, color, size = 30) {
+    const el = document.createElement('div');
+    el.className = 'asu-pin-bubble';
+    el.style.cssText = `background:${color};width:${size}px;height:${size}px;font-size:${Math.round(size / 2)}px`;
+    el.textContent = icon;
+    return el;
+}
+
+function addPin(layer, item, icon, color, size) {
+    const el = pinElement(icon, color, size);
+    el.title = item.name;
+    el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPopup(item);
+    });
+    const marker = new maplibregl.Marker({ element: el }).setLngLat([item.lng, item.lat]);
+    if (layer.visible) marker.addTo(map);
+    layer.markers.push(marker);
+    return marker;
+}
+
+function clearPins(layer) {
+    layer.markers.forEach((m) => m.remove());
+    layer.markers = [];
 }
 
 // ========== CATEGORY LOADING ==========
@@ -125,12 +321,9 @@ async function loadCategory(id) {
     renderLegend();
     try {
         const { source } = layer.cfg;
-        if (source.type === 'arcgis') {
-            const geojson = await getJson(arcgisUrl(source));
-            buildArcgisItems(layer, geojson.features || []);
-        } else if (id === 'event') {
-            buildEventItems(layer, await getJson(source.url));
-        } else if (id === 'shuttle') {
+        if (source.type === 'arcgis') buildArcgisItems(layer, (await getJson(arcgisUrl(source))).features || []);
+        else if (id === 'event') buildEventItems(layer, await getJson(source.url));
+        else if (id === 'shuttle') {
             shuttles = await getJson(source.url);
             buildShuttleItems(layer);
         }
@@ -138,7 +331,7 @@ async function loadCategory(id) {
     } catch (error) {
         layer.status = 'error';
         layer.error = error.message;
-        showToast('warning', `${layer.cfg.label} unavailable`, esc(error.message));
+        showToast('warning', `${esc(layer.cfg.label)} unavailable`, esc(error.message));
     }
     renderLegend();
     renderSidebar();
@@ -149,12 +342,12 @@ function buildArcgisItems(layer, features) {
     const { cfg } = layer;
     const toItem = cfg.toItem || defaultItem;
     const seen = new Set();
-    layer.group.clearLayers();
+    clearPins(layer);
     layer.items = [];
+    const polygons = [];
     for (const f of features) {
         const p = f.properties || {};
-        if (String(p.Private) === '1' || String(p.Visible) === '0') continue;
-        if (!f.geometry) continue;
+        if (String(p.Private) === '1' || String(p.Visible) === '0' || !f.geometry) continue;
         const info = toItem(p);
         const item = {
             key: `${cfg.id}-${layer.items.length}`,
@@ -166,12 +359,9 @@ function buildArcgisItems(layer, features) {
             details: (info.details || []).filter(Boolean).map(plain),
         };
         if (cfg.source.shape === 'polygon') {
-            const shape = L.geoJSON(f, {
-                pane: 'buildings',
-                style: { color: cfg.color, weight: 1.5, fillColor: cfg.color, fillOpacity: 0.25 },
-            });
-            const center = shape.getBounds().getCenter();
-            Object.assign(item, { lat: center.lat, lng: center.lng, marker: shape });
+            Object.assign(item, polygonCenter(f.geometry));
+            const ft = Number(p.BLDG_HEIGHT_FT) || 0;
+            polygons.push({ ...f, properties: { key: item.key, height_ft: ft > 0 ? ft : BUILDING_DEFAULT_FT } });
         } else {
             const [lng, lat] = f.geometry.coordinates || [];
             if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
@@ -179,20 +369,21 @@ function buildArcgisItems(layer, features) {
             if (seen.has(dedupe)) continue;
             seen.add(dedupe);
             Object.assign(item, { lat, lng });
-            item.marker = cfg.dense
-                ? L.circleMarker([lat, lng], { radius: 6, color: '#fff', weight: 1.5, fillColor: cfg.color, fillOpacity: 0.95 })
-                : L.marker([lat, lng], { icon: pinIcon(cfg.icon, cfg.color), title: item.name });
+            if (!cfg.dense) addPin(layer, item, cfg.icon, cfg.color, 30);
         }
-        item.marker.bindPopup(() => popupHtml(item), { maxWidth: 300 });
-        item.marker.addTo(layer.group);
         layer.items.push(item);
     }
     layer.items.sort((a, b) => a.name.localeCompare(b.name));
+    if (cfg.source.shape === 'polygon') {
+        layer.geojson = { type: 'FeatureCollection', features: polygons };
+        setSourceData('asu-buildings', layer.geojson);
+    }
+    if (cfg.dense) setSourceData(`cat-${cfg.id}`, pointsFc(layer));
 }
 
 function buildEventItems(layer, data) {
     const { cfg } = layer;
-    layer.group.clearLayers();
+    clearPins(layer);
     layer.items = (data.events || []).map((e, i) => {
         const item = {
             key: `event-${e.id}-${i}`,
@@ -206,55 +397,58 @@ function buildEventItems(layer, data) {
         };
         if (Number.isFinite(e.lat) && Number.isFinite(e.lng)) {
             Object.assign(item, { lat: e.lat, lng: e.lng });
-            item.marker = L.marker([e.lat, e.lng], { icon: pinIcon(cfg.icon, cfg.color, 32), title: item.name, zIndexOffset: 500 });
-            item.marker.bindPopup(() => popupHtml(item), { maxWidth: 300 });
-            item.marker.addTo(layer.group);
+            addPin(layer, item, cfg.icon, cfg.color, 32);
         }
         return item;
     });
 }
 
 function eventWhen(e) {
-    const start = new Date(e.start);
-    if (start < new Date() && e.end) return `Until ${phoenixTime(e.end, { month: 'short', day: 'numeric' })}`;
+    if (new Date(e.start) < new Date() && e.end) return `Until ${phoenixTime(e.end, { month: 'short', day: 'numeric' })}`;
     return phoenixTime(e.start, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 function buildShuttleItems(layer) {
     const { cfg } = layer;
-    layer.group.clearLayers();
+    clearPins(layer);
+    busMarkers.forEach((m) => m.remove());
+    busMarkers = [];
     const routes = new Map((shuttles.routes || []).map((r) => [r.id, r]));
-    layer.items = [];
-    for (const s of shuttles.stops || []) {
-        const served = s.routes.map((id) => routes.get(id)).filter(Boolean);
+    layer.items = (shuttles.stops || []).map((s) => {
         const item = {
             key: `stop-${s.id}`,
             cat: 'shuttle',
             name: s.name,
-            subtitle: served.map((r) => r.name).join(', '),
+            subtitle: s.routes.map((id) => routes.get(id)?.name).filter(Boolean).join(', '),
             details: s.closed ? ['Stop closed'] : arrivalLines(s, routes),
             lat: s.lat,
             lng: s.lng,
         };
-        item.marker = L.marker([s.lat, s.lng], { icon: pinIcon('🚏', cfg.color, 26), title: s.name });
-        item.marker.bindPopup(() => popupHtml(item), { maxWidth: 300 });
-        item.marker.addTo(layer.group);
-        layer.items.push(item);
-    }
+        addPin(layer, item, '🚏', cfg.color, 26);
+        return item;
+    });
     for (const b of shuttles.buses || []) {
         const route = routes.get(b.route);
-        const color = route?.color || cfg.color;
-        const marker = L.marker([b.lat, b.lng], { icon: pinIcon('🚌', color, 28), zIndexOffset: 800, title: route?.name });
         const lines = [
             b.nextStop && `Next stop: ${b.nextStop}`,
-            b.minutesLate && `${b.minutesLate} min ${b.minutesLate > 0 ? 'late' : 'early'}`,
+            b.minutesLate && `${Math.abs(b.minutesLate)} min ${b.minutesLate > 0 ? 'late' : 'early'}`,
             Number.isFinite(b.percentFull) && `${b.percentFull}% full`,
             b.updated && `Position as of ${phoenixTime(b.updated, { hour: 'numeric', minute: '2-digit' })}`,
         ].filter(Boolean);
-        marker.bindPopup(
-            `<div class="info-window"><h3>🚌 ${esc(route?.name || 'ASU shuttle')}</h3><div class="code">Bus ${esc(b.name)}</div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}<a class="btn secondary" href="${esc(shuttles.trackerUrl)}" target="_blank" rel="noopener">Live tracker</a></div>`,
-        );
-        marker.addTo(layer.group);
+        const el = pinElement('🚌', route?.color || cfg.color, 28);
+        el.title = route?.name || 'ASU shuttle';
+        el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            popup
+                .setLngLat([b.lng, b.lat])
+                .setHTML(
+                    `<div class="info-window"><h3>🚌 ${esc(route?.name || 'ASU shuttle')}</h3><div class="code">Bus ${esc(b.name)}</div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}<a class="btn secondary" href="${esc(safeUrl(shuttles.trackerUrl))}" target="_blank" rel="noopener">Live tracker</a></div>`,
+                )
+                .addTo(map);
+        });
+        const marker = new maplibregl.Marker({ element: el }).setLngLat([b.lng, b.lat]);
+        if (layer.visible) marker.addTo(map);
+        busMarkers.push(marker);
     }
 }
 
@@ -299,11 +493,17 @@ function hallFor(item) {
     });
 }
 
-// ========== VISIBILITY ==========
+// ========== CATEGORY VISIBILITY ==========
+function setMarkersVisible(layer, visible) {
+    const all = layer.cfg.id === 'shuttle' ? [...layer.markers, ...busMarkers] : layer.markers;
+    all.forEach((m) => (visible ? m.addTo(map) : m.remove()));
+}
+
 function showCategory(id) {
     const layer = layers[id];
     layer.visible = true;
-    layer.group.addTo(map);
+    setMarkersVisible(layer, true);
+    applyLayerVisibility();
     loadCategory(id);
     if (id === 'shuttle' && !shuttleTimer) shuttleTimer = setInterval(refreshShuttles, SHUTTLE_REFRESH_MS);
 }
@@ -311,7 +511,8 @@ function showCategory(id) {
 function hideCategory(id) {
     const layer = layers[id];
     layer.visible = false;
-    map.removeLayer(layer.group);
+    setMarkersVisible(layer, false);
+    applyLayerVisibility();
     if (id === 'shuttle' && shuttleTimer) {
         clearInterval(shuttleTimer);
         shuttleTimer = null;
@@ -325,19 +526,60 @@ function toggleCategory(id) {
     renderSidebar();
 }
 
+// ========== 3D / 2D AND THEME ==========
+function applyViewControls() {
+    const is3d = view === '3d';
+    if (is3d) {
+        map.dragRotate.enable();
+        map.touchZoomRotate.enableRotation();
+    } else {
+        map.dragRotate.disable();
+        map.touchZoomRotate.disableRotation();
+    }
+    const btn = document.getElementById('viewBtn');
+    btn.textContent = is3d ? '2D' : '3D';
+    btn.title = is3d ? 'Switch to the flat 2D map' : 'Switch to the 3D view';
+}
+
+function toggleView() {
+    view = view === '3d' ? '2d' : '3d';
+    localStorage.setItem('asu-map-view', view);
+    const url = new URL(location.href);
+    url.searchParams.delete('view');
+    history.replaceState(null, '', url);
+    map.easeTo({ ...(view === '3d' ? VIEW_3D : VIEW_2D), duration: 900 });
+    applyViewControls();
+    applyLayerVisibility();
+}
+
+function updateThemeButton() {
+    const btn = document.getElementById('themeBtn');
+    const light = prefs.theme === 'light';
+    btn.textContent = light ? '🌙' : '☀️';
+    btn.title = light ? 'Switch to dark mode' : 'Switch to light mode';
+}
+
+function toggleTheme() {
+    const next = prefs.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('asu-map-theme', next);
+    updateThemeButton();
+    popup.remove();
+    // A new style drops the app's sources and layers; style.load adds them back.
+    map.setStyle(STYLES[next], { diff: false });
+}
+
 // ========== POPUPS & DETAILS ==========
 function popupHtml(item) {
     const cfg = layers[item.cat].cfg;
     const hall = hallFor(item);
     const lines = [...item.details];
-    if (hall) {
-        lines.unshift(hall.meals.length ? hall.meals.map((m) => `${m.meal} ${m.hours}`).join(' · ') : 'Closed today');
-    }
+    if (hall) lines.unshift(hall.meals.length ? hall.meals.map((m) => `${m.meal} ${m.hours}`).join(' · ') : 'Closed today');
     const status = hall ? `<span class="status ${hall.openNow ? 'open' : 'closed'}">${hall.openNow ? 'Open now' : 'Closed now'}</span>` : '';
     const links = [
         item.url && `<a class="btn secondary" href="${esc(item.url)}" target="_blank" rel="noopener">Event page</a>`,
         item.registerUrl && `<a class="btn secondary" href="${esc(item.registerUrl)}" target="_blank" rel="noopener">Register</a>`,
-        hall && `<a class="btn secondary" href="${esc(hall.url)}" target="_blank" rel="noopener">Menu</a>`,
+        hall && `<a class="btn secondary" href="${esc(safeUrl(hall.url))}" target="_blank" rel="noopener">Menu</a>`,
     ].filter(Boolean);
     return `<div class="info-window">
         <h3>${cfg.icon} ${esc(item.name)}</h3>
@@ -351,6 +593,10 @@ function popupHtml(item) {
     </div>`;
 }
 
+function openPopup(item, lngLat) {
+    popup.setLngLat(lngLat || [item.lng, item.lat]).setHTML(popupHtml(item)).addTo(map);
+}
+
 function findItem(cat, key) {
     return layers[cat]?.items.find((i) => i.key === key);
 }
@@ -358,7 +604,7 @@ function findItem(cat, key) {
 function showDetailModal(cat, key) {
     const item = findItem(cat, key);
     if (!item) return;
-    map.closePopup();
+    popup.remove();
     const cfg = layers[cat].cfg;
     document.getElementById('detailModalContent').innerHTML = `
         <div class="modal-header">
@@ -393,18 +639,18 @@ function focusItem(cat, key) {
         showCategory(cat);
         renderLegend();
     }
-    map.setView([item.lat, item.lng], 18);
-    item.marker?.openPopup?.([item.lat, item.lng]);
+    map.flyTo({ center: [item.lng, item.lat], zoom: 18, ...(view === '3d' ? { pitch: VIEW_3D.pitch } : {}), speed: 1.2 });
+    openPopup(item);
 }
 
 // ========== LEGEND (layer toggles) ==========
 function renderLegend() {
-    const container = document.getElementById('legendItems');
     const groups = {};
     for (const { cfg } of Object.values(layers)) (groups[cfg.group] ||= []).push(cfg);
-    container.innerHTML = Object.entries(groups)
+    document.getElementById('legendItems').innerHTML = Object.entries(groups)
         .map(
-            ([group, cfgs]) => `<div class="legend-group">${esc(group)}</div>` +
+            ([group, cfgs]) =>
+                `<div class="legend-group">${esc(group)}</div>` +
                 cfgs
                     .map((cfg) => {
                         const layer = layers[cfg.id];
@@ -429,9 +675,8 @@ function initTabs() {
         tab.addEventListener('click', () => {
             document.querySelectorAll('.sidebar-tab').forEach((t) => t.classList.remove('active'));
             tab.classList.add('active');
-            if (tab.dataset.tab === 'events' && !layers.event.visible) toggleCategory('event');
-            if (tab.dataset.tab === 'shuttles' && !layers.shuttle.visible) toggleCategory('shuttle');
-            if (tab.dataset.tab === 'dining' && !layers.dining.visible) toggleCategory('dining');
+            const needs = { events: 'event', shuttles: 'shuttle', dining: 'dining' }[tab.dataset.tab];
+            if (needs && !layers[needs].visible) toggleCategory(needs);
             renderSidebar();
         }),
     );
@@ -444,9 +689,8 @@ function toggleExpanded(cat) {
 }
 
 function renderSidebar() {
-    const container = document.getElementById('sidebarContent');
     const tab = activeTab();
-    container.innerHTML =
+    document.getElementById('sidebarContent').innerHTML =
         tab === 'events' ? eventsTab() : tab === 'dining' ? diningTab() : tab === 'shuttles' ? shuttlesTab() : exploreTab();
 }
 
@@ -468,38 +712,38 @@ function card(item, { badge = '', meta = [] } = {}) {
     </div>`;
 }
 
-function emptyState(text) {
-    return `<p class="empty-state">${esc(text)}</p>`;
-}
+const emptyState = (text) => `<p class="empty-state">${esc(text)}</p>`;
 
 function exploreTab() {
-    const visible = Object.values(layers).filter((l) => l.visible);
+    const visible = Object.values(layers).filter((l) => l.visible && l.cfg.id !== 'event' && l.cfg.id !== 'shuttle');
     if (!visible.length) return emptyState('Turn on a category in the map legend to list its places.');
-    return visible
-        .filter((l) => l.cfg.id !== 'event' && l.cfg.id !== 'shuttle')
-        .map((layer) => {
-            const { cfg } = layer;
-            let body;
-            if (layer.status === 'loading' || layer.status === 'idle') body = emptyState('Loading live data…');
-            else if (layer.status === 'error') body = emptyState(`Couldn't load: ${layer.error}`);
-            else if (!layer.items.length) body = emptyState('Nothing listed on the Tempe campus.');
-            else {
-                const shown = expanded.has(cfg.id) ? layer.items : layer.items.slice(0, 5);
-                body = shown
-                    .map((item) => {
-                        const hall = hallFor(item);
-                        const badge = hall ? `<span class="status-badge ${hall.openNow ? 'open' : 'busy'}">${hall.openNow ? 'Open' : 'Closed'}</span>` : '';
-                        return card(item, { badge });
-                    })
-                    .join('');
-            }
-            const more =
-                layer.items.length > 5
-                    ? `<div class="section-link" onclick="toggleExpanded('${cfg.id}')">${expanded.has(cfg.id) ? 'Show fewer' : `See all ${layer.items.length}`}</div>`
-                    : '';
-            return `<div class="section"><div class="section-header"><div class="section-title">${cfg.icon} ${esc(cfg.label)}</div>${more}</div>${body}</div>`;
-        })
-        .join('') + sourcesNote();
+    return (
+        visible
+            .map((layer) => {
+                const { cfg } = layer;
+                let body;
+                if (layer.status === 'loading' || layer.status === 'idle') body = emptyState('Loading live data…');
+                else if (layer.status === 'error') body = emptyState(`Couldn't load: ${layer.error}`);
+                else if (!layer.items.length) body = emptyState('Nothing listed on the Tempe campus.');
+                else {
+                    const shown = expanded.has(cfg.id) ? layer.items : layer.items.slice(0, 5);
+                    body = shown
+                        .map((item) => {
+                            const hall = hallFor(item);
+                            const badge = hall ? `<span class="status-badge ${hall.openNow ? 'open' : 'busy'}">${hall.openNow ? 'Open' : 'Closed'}</span>` : '';
+                            return card(item, { badge });
+                        })
+                        .join('');
+                }
+                const more =
+                    layer.items.length > 5
+                        ? `<div class="section-link" onclick="toggleExpanded('${cfg.id}')">${expanded.has(cfg.id) ? 'Show fewer' : `See all ${layer.items.length}`}</div>`
+                        : '';
+                return `<div class="section"><div class="section-header"><div class="section-title">${cfg.icon} ${esc(cfg.label)}</div>${more}</div>${body}</div>`;
+            })
+            .join('') +
+        `<p class="source-note">Places from the official <a href="${OFFICIAL_MAP_URL}" target="_blank" rel="noopener">ASU campus map</a>, loaded live.</p>`
+    );
 }
 
 function eventsTab() {
@@ -539,21 +783,20 @@ function diningTab() {
             const point = points.find((p) => hallFor(p) === h);
             const badge = `<span class="status-badge ${h.openNow ? 'open' : 'busy'}">${h.openNow ? 'Open now' : 'Closed now'}</span>`;
             const meta = h.meals.length ? h.meals.map((m) => `${m.meal} ${m.hours}`) : ['Closed today'];
-            const onclick = point ? `focusItem('dining','${esc(point.key)}')` : `window.open('${esc(h.url)}','_blank','noopener')`;
+            const url = esc(safeUrl(h.url));
+            const onclick = point ? `focusItem('dining','${esc(point.key)}')` : `window.open('${url}','_blank','noopener')`;
             return `<div class="location-card" onclick="${onclick}">
                 <div class="card-top"><div class="card-info"><div class="card-icon" style="background:#06b6d422">🍽️</div>
                 <div><div class="card-title">${esc(h.name)}</div>${h.schedule && h.schedule !== 'Standard' ? `<div class="card-subtitle">${esc(h.schedule)} hours</div>` : ''}</div></div>${badge}</div>
                 <div class="card-meta">${meta.map((m) => `<div class="card-meta-item">🕐 ${esc(m)}</div>`).join('')}</div>
-                <div class="card-actions"><a class="card-btn secondary" href="${esc(h.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Today's menu</a></div>
+                <div class="card-actions"><a class="card-btn secondary" href="${url}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Today's menu</a></div>
             </div>`;
         })
         .join('');
-    const others = layers.dining.status === 'ready' ? layers.dining.items.filter((p) => !hallFor(p)) : [];
+    const others = layers.dining.status === 'ready' ? points.filter((p) => !hallFor(p)) : [];
     return (
         `<div class="section"><div class="section-header"><div class="section-title">🍽️ Dining halls today</div></div>${halls}</div>` +
-        (others.length
-            ? `<div class="section"><div class="section-header"><div class="section-title">☕ Other places to eat</div></div>${others.map((p) => card(p)).join('')}</div>`
-            : '') +
+        (others.length ? `<div class="section"><div class="section-header"><div class="section-title">☕ Other places to eat</div></div>${others.map((p) => card(p)).join('')}</div>` : '') +
         `<p class="source-note">Hours from <a href="https://asu.mydininghub.com/en" target="_blank" rel="noopener">Sun Devil Dining</a>.</p>`
     );
 }
@@ -575,12 +818,8 @@ function shuttlesTab() {
     return (
         `<div class="section"><div class="section-header"><div class="section-title">🚌 Routes</div></div>${routes}</div>` +
         `<div class="section"><div class="section-header"><div class="section-title">🚏 Tempe stops: next arrivals</div></div>${stops}</div>` +
-        `<p class="source-note">Live from the <a href="${esc(shuttles.trackerUrl)}" target="_blank" rel="noopener">ASU shuttle tracker</a>, as of ${esc(phoenixTime(shuttles.asOf, { hour: 'numeric', minute: '2-digit', second: '2-digit' }))}. Updates every 20 seconds.</p>`
+        `<p class="source-note">Live from the <a href="${esc(safeUrl(shuttles.trackerUrl))}" target="_blank" rel="noopener">ASU shuttle tracker</a>, as of ${esc(phoenixTime(shuttles.asOf, { hour: 'numeric', minute: '2-digit', second: '2-digit' }))}. Updates every 20 seconds.</p>`
     );
-}
-
-function sourcesNote() {
-    return `<p class="source-note">Places from the official <a href="${OFFICIAL_MAP_URL}" target="_blank" rel="noopener">ASU campus map</a>, loaded live.</p>`;
 }
 
 // ========== STATS ==========
@@ -603,11 +842,11 @@ function initSearch() {
         const matches = [];
         for (const layer of Object.values(layers)) {
             for (const item of layer.items) {
-                const hay = `${item.name} ${item.code || ''} ${item.subtitle}`.toLowerCase();
-                if (hay.includes(q)) matches.push(item);
+                if (`${item.name} ${item.code || ''} ${item.subtitle}`.toLowerCase().includes(q)) matches.push(item);
             }
         }
-        matches.sort((a, b) => (a.code?.toLowerCase() === q ? -1 : 0) - (b.code?.toLowerCase() === q ? -1 : 0));
+        // Exact building codes first.
+        matches.sort((a, b) => (b.code?.toLowerCase() === q) - (a.code?.toLowerCase() === q));
         results.innerHTML = matches.length
             ? matches
                   .slice(0, 10)
@@ -646,9 +885,7 @@ function formatDistance(m) {
     return ft < 1000 ? `${Math.round(ft)} ft` : `${(m / 1609.344).toFixed(1)} mi`;
 }
 
-function compass(b) {
-    return ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(b / 45) % 8];
-}
+const compass = (b) => ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(b / 45) % 8];
 
 function describeStep(step) {
     const m = step.maneuver || {};
@@ -673,15 +910,16 @@ function describeStep(step) {
 async function getDirections(cat, key) {
     const dest = findItem(cat, key);
     if (!dest || !Number.isFinite(dest.lat)) return;
-    map.closePopup();
+    popup.remove();
     const url = `${ROUTING_URL}/${userPosition.lng},${userPosition.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
     try {
         const data = await getJson(url);
         if (data.code !== 'Ok' || !data.routes?.length) throw new Error(data.message || 'No route');
         const route = data.routes[0];
-        if (routeLayer) map.removeLayer(routeLayer);
-        routeLayer = L.geoJSON(route.geometry, { style: { color: '#FFC627', weight: 5, opacity: 0.85 } }).addTo(map);
-        map.fitBounds(routeLayer.getBounds(), { padding: [60, 60] });
+        routeGeojson = { type: 'Feature', properties: {}, geometry: route.geometry };
+        setSourceData('route', routeGeojson);
+        const bounds = route.geometry.coordinates.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(route.geometry.coordinates[0], route.geometry.coordinates[0]));
+        map.fitBounds(bounds, { padding: 80, maxZoom: 18 });
         document.getElementById('dirDuration').textContent = formatDuration(route.duration);
         document.getElementById('dirDistance').textContent = formatDistance(route.distance);
         document.getElementById('dirSteps').innerHTML = route.legs[0].steps
@@ -689,43 +927,39 @@ async function getDirections(cat, key) {
             .join('');
         document.getElementById('directionsPanel').classList.add('active');
         showToast('success', 'Route found', `Walking to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
-    } catch (err) {
+    } catch {
         showToast('warning', 'No route', 'Could not calculate a walking route');
     }
 }
 
 function closeDirections() {
     document.getElementById('directionsPanel').classList.remove('active');
-    if (routeLayer) {
-        map.removeLayer(routeLayer);
-        routeLayer = null;
-    }
+    routeGeojson = null;
+    setSourceData('route', emptyFc());
 }
 
 // ========== MAP CONTROLS ==========
 function setMapType(type, button) {
-    if (!baseLayers[type]) return;
-    map.removeLayer(currentBase);
-    currentBase = baseLayers[type].addTo(map);
+    mapType = type;
+    applyMapType();
     document.querySelectorAll('.map-type-btn').forEach((b) => b.classList.remove('active'));
     button.classList.add('active');
 }
 
 function centerOnUser() {
-    map.setView(toLatLng(userPosition), 17);
+    map.flyTo({ center: [userPosition.lng, userPosition.lat], zoom: 17.5 });
 }
 
 // ========== TOAST ==========
 // `title` and `message` are HTML: callers escape any remote text.
 function showToast(type, title, message) {
-    const container = document.getElementById('toastContainer');
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
     toast.innerHTML = `
         <div class="toast-icon">${type === 'success' ? '✓' : type === 'info' ? 'ℹ' : '⚠'}</div>
         <div class="toast-content"><div class="toast-title">${title}</div><div class="toast-message">${message}</div></div>
         <button class="toast-close" onclick="this.parentElement.remove()">✕</button>`;
-    container.appendChild(toast);
+    document.getElementById('toastContainer').appendChild(toast);
     setTimeout(() => {
         toast.style.opacity = '0';
         setTimeout(() => toast.remove(), 300);
@@ -740,7 +974,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 window.addEventListener('load', () => {
-    if (typeof L === 'undefined' || typeof L.maplibreGL !== 'function') {
+    if (typeof maplibregl === 'undefined') {
         document.getElementById('map').innerHTML =
             '<div class="api-notice"><h2>🗺️ Map failed to load</h2><p>Check your internet connection and reload the page.</p></div>';
         return;

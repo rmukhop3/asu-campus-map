@@ -4,8 +4,9 @@ An interactive map of Arizona State University's Tempe campus, built on live ASU
 
 ## Features
 
-- 🗺 2D map (Leaflet + OpenFreeMap) with map, satellite and hybrid views
-- 🏙 3D campus view (MapLibre) using ASU's official building footprints and heights
+- 🏙 3D campus view by default (MapLibre), using ASU's official building footprints and heights, with a one-click switch to a flat 2D map
+- 🌗 Light and dark mode (follows the system setting until you choose); both choices are remembered
+- 🛰 Map, satellite and hybrid base maps (OpenFreeMap and Esri imagery)
 - 🏛 Buildings, libraries, dining, parking, light rail, DART stops, accessible entrances, all-gender restrooms, drinking fountains, emergency call boxes, AEDs and campus police from the official ASU campus map
 - 🎉 Upcoming Tempe campus events from ASU Events, pinned to their buildings
 - 🍽 Today's dining hall hours and open/closed status from Sun Devil Dining
@@ -50,11 +51,11 @@ npm run deploy                          # void deploy
 ## Project structure
 
 ```
-├── index.html            # 2D map page
-├── campus-3d.html        # 3D campus page
+├── index.html            # The map app (3D by default, 2D toggle, light/dark mode)
+├── campus-3d.html        # Redirect for the old 3D page URL
 ├── public/js/
 │   ├── layers.js         # Map categories and their ASU data sources
-│   └── app.js            # 2D map app
+│   └── app.js            # Map app
 ├── routes/api/           # Server routes (Void file-based routing)
 │   ├── events.ts         # GET /api/events
 │   ├── dining.ts         # GET /api/dining
