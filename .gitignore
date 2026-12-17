@@ -51,3 +51,5 @@ node_modules/
 
 # Void (generated state and local connection)
 .void/
+.void-wrangler.jsonc
+.cloudflare/

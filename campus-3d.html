@@ -40,6 +40,8 @@
         .legend .cat { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
         .legend .cat.off { opacity: 0.35; }
         .legend .dot { width: 10px; height: 10px; border-radius: 50%; }
+        .legend .note { margin-top: 8px; color: #9ca3af; max-width: 200px; }
+        .legend .note a { color: var(--asu-gold); }
 
         .pin { display: flex; flex-direction: column; align-items: center; cursor: pointer; }
         .pin .bubble {
@@ -57,7 +59,8 @@
         .maplibregl-popup-tip { border-top-color: #1f1f1f !important; border-bottom-color: #1f1f1f !important; }
         .popup h3 { font-size: 14px; margin-bottom: 2px; }
         .popup .code { font-size: 11px; color: var(--asu-gold); margin-bottom: 6px; }
-        .popup p { font-size: 12px; color: #d1d5db; }
+        .popup p { font-size: 12px; color: #d1d5db; margin-top: 4px; }
+        .popup a { color: var(--asu-gold); }
     </style>
 </head>
 <body class="show-labels">
@@ -69,7 +72,7 @@
             <h1>Tempe Campus in 3D</h1>
             <p>Drag to pan, right-drag or Ctrl+drag to rotate and tilt</p>
         </div>
-        <a href="campus-map.html">← 2D map</a>
+        <a href="/">← 2D map</a>
     </div>
 
     <div class="panel controls">
@@ -80,22 +83,29 @@
     </div>
 
     <div class="panel legend">
-        <h3>Building height</h3>
+        <h3>ASU building height</h3>
         <div class="bar"></div>
-        <div class="scale"><span>0 m</span><span>20 m</span><span>40 m+</span></div>
-        <div class="cats" id="cats"></div>
+        <div class="scale"><span>0 ft</span><span>60 ft</span><span>120 ft+</span></div>
+        <div class="cats">
+            <div class="cat" id="catEvents" onclick="togglePins()"><span class="dot" style="background:#FFC627"></span>Events (live)</div>
+            <div class="cat" onclick="toggleContext(this)"><span class="dot" style="background:#3f3f46"></span>Other buildings</div>
+        </div>
+        <p class="note" id="status">Loading ASU buildings…</p>
     </div>
 
-    <script src="campus-data.js"></script>
     <script>
-        const CAMPUS_BOUNDS = [[-111.9480, 33.4100], [-111.9180, 33.4310]];
+        const ASU_CENTER = { lat: 33.4185, lng: -111.934 };
+        const FOOTPRINTS_URL = 'https://gisprodportal.asu.edu/server/rest/services/University_Facilities/FeatureServer/1/query?' +
+            new URLSearchParams({
+                where: "BLDG_CAMPUS_CODE='MC'",
+                outFields: 'BLDG_NAME,BLDG_CODE,BLDG_ADDRESS,BLDG_HEIGHT_FT',
+                outSR: '4326',
+                f: 'geojson',
+            });
+        const FT_TO_M = 0.3048;
         const OVERVIEW = { center: [ASU_CENTER.lng, ASU_CENTER.lat + 0.0005], zoom: 16.2, pitch: 62, bearing: -20 };
-        const typeLabels = {
-            library: 'Libraries', building: 'Buildings', food: 'Dining', room: 'Study rooms', event: 'Events',
-            meetup: 'Meetups', restroom: 'Restrooms', parking: 'Parking', fitness: 'Recreation'
-        };
-        const typeColors = {};
-        Object.values(campusLocations).forEach(l => { if (!typeColors[l.type]) typeColors[l.type] = l.color; });
+        const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+        const titleCase = (s) => String(s || '').toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAsu\b/g, 'ASU');
 
         const map = new maplibregl.Map({
             container: 'map',
@@ -103,88 +113,129 @@
             ...OVERVIEW,
             maxPitch: 80,
             maxBounds: [[-111.965, 33.400], [-111.900, 33.440]],
-            antialias: true
+            antialias: true,
+            attributionControl: false
         });
         map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
         map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
+        map.addControl(new maplibregl.AttributionControl({
+            customAttribution: 'Buildings &copy; <a href="https://www.asu.edu/about/map" target="_blank">Arizona State University</a>'
+        }));
 
         // The OpenFreeMap style references a few pattern images it doesn't ship; use a blank image
         map.on('styleimagemissing', e => {
             if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) });
         });
 
-        map.on('load', () => {
-            // Replace the flat building layer with 3D extrusions from OpenStreetMap height data
+        const setStatus = (html) => (document.getElementById('status').innerHTML = html);
+
+        map.on('load', async () => {
             const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
+            // OpenStreetMap buildings as grey context around campus.
             if (map.getLayer('building')) map.removeLayer('building');
             map.addLayer({
-                id: 'buildings-3d',
-                type: 'fill-extrusion',
-                source: 'openmaptiles',
-                'source-layer': 'building',
-                minzoom: 13,
+                id: 'context-3d', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 13,
                 paint: {
-                    'fill-extrusion-color': [
-                        'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 6],
-                        0, '#3f3f46', 20, '#8C1D40', 40, '#FFC627'
-                    ],
+                    'fill-extrusion-color': '#2a2a30',
                     'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6],
                     'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-                    'fill-extrusion-opacity': 0.9
+                    'fill-extrusion-opacity': 0.85
                 }
             }, firstSymbol);
 
-            // Outline the main campus area
-            const [[w, s], [e, n]] = CAMPUS_BOUNDS;
-            map.addSource('campus-outline', {
-                type: 'geojson',
-                data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [[w, s], [e, s], [e, n], [w, n], [w, s]] } }
-            });
-            map.addLayer({
-                id: 'campus-outline', type: 'line', source: 'campus-outline',
-                paint: { 'line-color': '#FFC627', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.6 }
-            });
+            // ASU's official footprints and heights from the campus map service.
+            try {
+                const res = await fetch(FOOTPRINTS_URL);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                for (const f of data.features || []) {
+                    const ft = Number(f.properties.BLDG_HEIGHT_FT) || 0;
+                    // Buildings without a recorded height get a low default so they stay visible.
+                    f.properties.height_m = (ft > 0 ? ft : 12) * FT_TO_M;
+                    f.properties.height_known = ft > 0;
+                }
+                map.addSource('asu-buildings', { type: 'geojson', data });
+                map.addLayer({
+                    id: 'asu-3d', type: 'fill-extrusion', source: 'asu-buildings',
+                    paint: {
+                        'fill-extrusion-color': ['interpolate', ['linear'], ['/', ['get', 'height_m'], FT_TO_M],
+                            0, '#5b1a33', 60, '#8C1D40', 120, '#FFC627'],
+                        'fill-extrusion-height': ['get', 'height_m'],
+                        'fill-extrusion-base': 0,
+                        'fill-extrusion-opacity': 0.95
+                    }
+                }, firstSymbol);
+                setStatus(`${data.features.length} ASU buildings from the official campus map. Click one for details.`);
+            } catch (error) {
+                setStatus(`Couldn't load ASU buildings (${esc(error.message)}). Showing OpenStreetMap buildings only.`);
+            }
 
-            addPins();
-            buildLegend();
+            map.on('click', 'asu-3d', (e) => {
+                const p = e.features[0].properties;
+                const height = p.height_known === true || p.height_known === 'true'
+                    ? `${Math.round(p.height_m / FT_TO_M)} ft tall` : 'Height not recorded';
+                new maplibregl.Popup({ closeButton: false })
+                    .setLngLat(e.lngLat)
+                    .setHTML(`<div class="popup"><h3>${esc(titleCase(p.BLDG_NAME))}</h3><div class="code">${esc(p.BLDG_CODE)}</div><p>${esc(titleCase(p.BLDG_ADDRESS))}</p><p>${height}</p></div>`)
+                    .addTo(map);
+            });
+            map.on('mouseenter', 'asu-3d', () => (map.getCanvas().style.cursor = 'pointer'));
+            map.on('mouseleave', 'asu-3d', () => (map.getCanvas().style.cursor = ''));
+
+            loadEvents();
         });
 
-        // ===== Location pins =====
+        // ===== Live event pins from /api/events =====
         const pins = [];
-        function addPins() {
-            Object.entries(campusLocations).forEach(([id, loc]) => {
-                const el = document.createElement('div');
-                el.className = 'pin';
-                el.innerHTML = `<div class="bubble" style="background:${loc.color}">${loc.icon}</div><div class="stem"></div><div class="label">${loc.name}</div>`;
-                const popup = new maplibregl.Popup({ offset: 40, closeButton: false }).setHTML(
-                    `<div class="popup"><h3>${loc.icon} ${loc.name}</h3><div class="code">${loc.code}</div><p>${loc.address || loc.location || ''}</p>${loc.hours ? `<p>🕐 ${loc.hours}</p>` : ''}</div>`
-                );
-                const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
-                    .setLngLat([loc.position.lng, loc.position.lat])
-                    .setPopup(popup)
-                    .addTo(map);
-                el.addEventListener('click', () => {
-                    stopOrbit();
-                    map.flyTo({ center: [loc.position.lng, loc.position.lat], zoom: 18, pitch: 65, speed: 0.8 });
-                });
-                pins.push({ type: loc.type, marker });
-            });
+        let pinsOn = true;
+        async function loadEvents() {
+            try {
+                const res = await fetch('/api/events');
+                const data = await res.json();
+                if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+                // One pin per building, listing its events.
+                const byBuilding = new Map();
+                for (const e of data.events) {
+                    if (!Number.isFinite(e.lat)) continue;
+                    const key = e.building?.code || `${e.lat},${e.lng}`;
+                    if (!byBuilding.has(key)) byBuilding.set(key, { ...e, list: [] });
+                    byBuilding.get(key).list.push(e);
+                }
+                for (const b of byBuilding.values()) {
+                    const el = document.createElement('div');
+                    el.className = 'pin';
+                    el.innerHTML = `<div class="bubble" style="background:#FFC627">🎉</div><div class="stem"></div><div class="label">${esc(b.building?.name || b.location)} (${b.list.length})</div>`;
+                    const items = b.list.slice(0, 6).map((e) => {
+                        const when = new Date(e.start).toLocaleString('en-US', { timeZone: 'America/Phoenix', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                        const url = /^https:\/\//.test(e.url) ? e.url : '';
+                        return `<p>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}<br><span class="code">${esc(when)}</span></p>`;
+                    }).join('');
+                    const popup = new maplibregl.Popup({ offset: 40, closeButton: false })
+                        .setHTML(`<div class="popup"><h3>🎉 ${esc(b.building?.name || b.location)}</h3>${items}</div>`);
+                    const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+                        .setLngLat([b.lng, b.lat]).setPopup(popup).addTo(map);
+                    el.addEventListener('click', () => {
+                        stopOrbit();
+                        map.flyTo({ center: [b.lng, b.lat], zoom: 18, pitch: 65, speed: 0.8 });
+                    });
+                    pins.push(marker);
+                }
+            } catch (error) {
+                document.getElementById('catEvents').classList.add('off');
+                document.getElementById('catEvents').title = `Events unavailable: ${error.message}`;
+            }
         }
 
-        function buildLegend() {
-            const hidden = new Set();
-            const cats = document.getElementById('cats');
-            Object.keys(typeLabels).filter(t => typeColors[t]).forEach(type => {
-                const item = document.createElement('div');
-                item.className = 'cat';
-                item.innerHTML = `<span class="dot" style="background:${typeColors[type]}"></span>${typeLabels[type]}`;
-                item.onclick = () => {
-                    hidden.has(type) ? hidden.delete(type) : hidden.add(type);
-                    item.classList.toggle('off', hidden.has(type));
-                    pins.filter(p => p.type === type).forEach(p => p.marker.getElement().style.display = hidden.has(type) ? 'none' : '');
-                };
-                cats.appendChild(item);
-            });
+        function togglePins() {
+            pinsOn = !pinsOn;
+            document.getElementById('catEvents').classList.toggle('off', !pinsOn);
+            pins.forEach((m) => (m.getElement().style.display = pinsOn ? '' : 'none'));
+        }
+
+        function toggleContext(el) {
+            const visible = map.getLayoutProperty('context-3d', 'visibility') !== 'none';
+            map.setLayoutProperty('context-3d', 'visibility', visible ? 'none' : 'visible');
+            el.classList.toggle('off', visible);
         }
 
         // ===== Camera controls =====
