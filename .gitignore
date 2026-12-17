@@ -48,3 +48,6 @@ npm-debug.log*
 
 # Node (if applicable)
 node_modules/
+
+# Void (generated state and local connection)
+.void/

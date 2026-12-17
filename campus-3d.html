@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ASU Tempe Campus - 3D View</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+    <style>
+        :root { --asu-maroon: #8C1D40; --asu-gold: #FFC627; --panel: rgba(20, 20, 20, 0.9); }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; background: #111; color: #fff; font-family: 'Outfit', sans-serif; }
+        #map { position: absolute; inset: 0; }
+
+        .panel {
+            position: absolute; z-index: 2; background: var(--panel);
+            border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px;
+            backdrop-filter: blur(8px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+        }
+        .header { top: 16px; left: 16px; padding: 14px 18px; display: flex; align-items: center; gap: 12px; }
+        .header .logo { width: 36px; height: 36px; border-radius: 8px; background: var(--asu-maroon); color: var(--asu-gold); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+        .header h1 { font-size: 16px; font-weight: 600; }
+        .header p { font-size: 12px; color: #9ca3af; }
+        .header a { color: var(--asu-gold); font-size: 12px; text-decoration: none; margin-left: 12px; }
+
+        .controls { top: 16px; right: 16px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+        .controls button {
+            background: #262626; color: #e5e7eb; border: 1px solid #333; border-radius: 8px;
+            padding: 8px 12px; font: inherit; font-size: 13px; cursor: pointer; text-align: left;
+        }
+        .controls button:hover { border-color: var(--asu-gold); }
+        .controls button.active { background: var(--asu-maroon); border-color: var(--asu-gold); color: #fff; }
+
+        .legend { bottom: 24px; left: 16px; padding: 12px 14px; font-size: 12px; }
+        .legend h3 { font-size: 12px; font-weight: 600; margin-bottom: 8px; color: #d1d5db; }
+        .legend .bar { width: 180px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, #3f3f46, #8C1D40, #FFC627); }
+        .legend .scale { display: flex; justify-content: space-between; color: #9ca3af; margin-top: 4px; }
+        .legend .cats { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; }
+        .legend .cat { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+        .legend .cat.off { opacity: 0.35; }
+        .legend .dot { width: 10px; height: 10px; border-radius: 50%; }
+
+        .pin { display: flex; flex-direction: column; align-items: center; cursor: pointer; }
+        .pin .bubble {
+            width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            font-size: 15px; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+        }
+        .pin .stem { width: 2px; height: 14px; background: #fff; }
+        .pin .label {
+            margin-top: 2px; padding: 2px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.75);
+            font-size: 11px; white-space: nowrap; display: none;
+        }
+        .show-labels .pin .label { display: block; }
+
+        .maplibregl-popup-content { background: #1f1f1f; color: #fff; border-radius: 10px; padding: 12px 14px; font-family: 'Outfit', sans-serif; }
+        .maplibregl-popup-tip { border-top-color: #1f1f1f !important; border-bottom-color: #1f1f1f !important; }
+        .popup h3 { font-size: 14px; margin-bottom: 2px; }
+        .popup .code { font-size: 11px; color: var(--asu-gold); margin-bottom: 6px; }
+        .popup p { font-size: 12px; color: #d1d5db; }
+    </style>
+</head>
+<body class="show-labels">
+    <div id="map"></div>
+
+    <div class="panel header">
+        <div class="logo">ASU</div>
+        <div>
+            <h1>Tempe Campus in 3D</h1>
+            <p>Drag to pan, right-drag or Ctrl+drag to rotate and tilt</p>
+        </div>
+        <a href="campus-map.html">← 2D map</a>
+    </div>
+
+    <div class="panel controls">
+        <button id="btnOrbit" onclick="toggleOrbit()">⟳ Auto-rotate</button>
+        <button id="btnLabels" class="active" onclick="toggleLabels()">🏷️ Labels</button>
+        <button onclick="flyOverview()">🎥 Campus overview</button>
+        <button onclick="flyTop()">⬇ Top-down</button>
+    </div>
+
+    <div class="panel legend">
+        <h3>Building height</h3>
+        <div class="bar"></div>
+        <div class="scale"><span>0 m</span><span>20 m</span><span>40 m+</span></div>
+        <div class="cats" id="cats"></div>
+    </div>
+
+    <script src="campus-data.js"></script>
+    <script>
+        const CAMPUS_BOUNDS = [[-111.9480, 33.4100], [-111.9180, 33.4310]];
+        const OVERVIEW = { center: [ASU_CENTER.lng, ASU_CENTER.lat + 0.0005], zoom: 16.2, pitch: 62, bearing: -20 };
+        const typeLabels = {
+            library: 'Libraries', building: 'Buildings', food: 'Dining', room: 'Study rooms', event: 'Events',
+            meetup: 'Meetups', restroom: 'Restrooms', parking: 'Parking', fitness: 'Recreation'
+        };
+        const typeColors = {};
+        Object.values(campusLocations).forEach(l => { if (!typeColors[l.type]) typeColors[l.type] = l.color; });
+
+        const map = new maplibregl.Map({
+            container: 'map',
+            style: 'https://tiles.openfreemap.org/styles/dark',
+            ...OVERVIEW,
+            maxPitch: 80,
+            maxBounds: [[-111.965, 33.400], [-111.900, 33.440]],
+            antialias: true
+        });
+        map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+        map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
+
+        // The OpenFreeMap style references a few pattern images it doesn't ship; use a blank image
+        map.on('styleimagemissing', e => {
+            if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) });
+        });
+
+        map.on('load', () => {
+            // Replace the flat building layer with 3D extrusions from OpenStreetMap height data
+            const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
+            if (map.getLayer('building')) map.removeLayer('building');
+            map.addLayer({
+                id: 'buildings-3d',
+                type: 'fill-extrusion',
+                source: 'openmaptiles',
+                'source-layer': 'building',
+                minzoom: 13,
+                paint: {
+                    'fill-extrusion-color': [
+                        'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 6],
+                        0, '#3f3f46', 20, '#8C1D40', 40, '#FFC627'
+                    ],
+                    'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6],
+                    'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+                    'fill-extrusion-opacity': 0.9
+                }
+            }, firstSymbol);
+
+            // Outline the main campus area
+            const [[w, s], [e, n]] = CAMPUS_BOUNDS;
+            map.addSource('campus-outline', {
+                type: 'geojson',
+                data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [[w, s], [e, s], [e, n], [w, n], [w, s]] } }
+            });
+            map.addLayer({
+                id: 'campus-outline', type: 'line', source: 'campus-outline',
+                paint: { 'line-color': '#FFC627', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.6 }
+            });
+
+            addPins();
+            buildLegend();
+        });
+
+        // ===== Location pins =====
+        const pins = [];
+        function addPins() {
+            Object.entries(campusLocations).forEach(([id, loc]) => {
+                const el = document.createElement('div');
+                el.className = 'pin';
+                el.innerHTML = `<div class="bubble" style="background:${loc.color}">${loc.icon}</div><div class="stem"></div><div class="label">${loc.name}</div>`;
+                const popup = new maplibregl.Popup({ offset: 40, closeButton: false }).setHTML(
+                    `<div class="popup"><h3>${loc.icon} ${loc.name}</h3><div class="code">${loc.code}</div><p>${loc.address || loc.location || ''}</p>${loc.hours ? `<p>🕐 ${loc.hours}</p>` : ''}</div>`
+                );
+                const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+                    .setLngLat([loc.position.lng, loc.position.lat])
+                    .setPopup(popup)
+                    .addTo(map);
+                el.addEventListener('click', () => {
+                    stopOrbit();
+                    map.flyTo({ center: [loc.position.lng, loc.position.lat], zoom: 18, pitch: 65, speed: 0.8 });
+                });
+                pins.push({ type: loc.type, marker });
+            });
+        }
+
+        function buildLegend() {
+            const hidden = new Set();
+            const cats = document.getElementById('cats');
+            Object.keys(typeLabels).filter(t => typeColors[t]).forEach(type => {
+                const item = document.createElement('div');
+                item.className = 'cat';
+                item.innerHTML = `<span class="dot" style="background:${typeColors[type]}"></span>${typeLabels[type]}`;
+                item.onclick = () => {
+                    hidden.has(type) ? hidden.delete(type) : hidden.add(type);
+                    item.classList.toggle('off', hidden.has(type));
+                    pins.filter(p => p.type === type).forEach(p => p.marker.getElement().style.display = hidden.has(type) ? 'none' : '');
+                };
+                cats.appendChild(item);
+            });
+        }
+
+        // ===== Camera controls =====
+        let orbiting = false, orbitFrame;
+        function orbitStep() {
+            if (!orbiting) return;
+            map.rotateTo((map.getBearing() + 0.15) % 360, { duration: 0 });
+            orbitFrame = requestAnimationFrame(orbitStep);
+        }
+        function toggleOrbit() {
+            orbiting = !orbiting;
+            document.getElementById('btnOrbit').classList.toggle('active', orbiting);
+            if (orbiting) orbitStep(); else cancelAnimationFrame(orbitFrame);
+        }
+        function stopOrbit() { if (orbiting) toggleOrbit(); }
+        map.on('mousedown', stopOrbit);
+        map.on('touchstart', stopOrbit);
+
+        function toggleLabels() {
+            const on = document.body.classList.toggle('show-labels');
+            document.getElementById('btnLabels').classList.toggle('active', on);
+        }
+        function flyOverview() { map.flyTo({ ...OVERVIEW, speed: 0.6 }); }
+        function flyTop() { stopOrbit(); map.easeTo({ pitch: 0, bearing: 0, zoom: 15.8, duration: 1200 }); }
+    </script>
+</body>
+</html>
