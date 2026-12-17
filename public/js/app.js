@@ -49,7 +49,23 @@ const esc = (v) =>
 const plain = (v) => String(v ?? '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 const safeUrl = (u) => (/^https:\/\//i.test(String(u || '')) ? String(u) : '');
 const words = (s) => new Set(String(s || '').toLowerCase().match(/[a-z0-9]+/g) || []);
-const phoenixTime = (iso, opts) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Phoenix', ...opts });
+const PHOENIX_TZ = 'America/Phoenix';
+const phoenixTime = (iso, opts) => new Date(iso).toLocaleString('en-US', { timeZone: PHOENIX_TZ, ...opts });
+
+/** Format an event time in the event's own timezone; outside Arizona, clock times show the zone (e.g. "EST"). */
+function eventTime(e, iso, opts) {
+    const timeZone = e.timezone || campus.timezone || PHOENIX_TZ;
+    const withZone = timeZone !== PHOENIX_TZ && opts.hour ? { timeZoneName: 'short' } : {};
+    try {
+        return new Date(iso).toLocaleString('en-US', { timeZone, ...opts, ...withZone });
+    } catch {
+        return phoenixTime(iso, opts); // unknown timezone name from the calendar
+    }
+}
+
+const EVENT_NO_END_MS = 2 * 3600_000; // events without an end time count as over two hours after they start
+const eventOver = (e, now = Date.now()) => (e.end ? Date.parse(e.end) : Date.parse(e.start) + EVENT_NO_END_MS) < now;
+const eventStarted = (e, now = Date.now()) => Date.parse(e.start) <= now;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 /** Move the camera, without animation when the user prefers reduced motion. */
 function moveCamera(options, animate = true) {
@@ -153,6 +169,7 @@ function initMap() {
 
     applyViewControls();
     updateThemeButton();
+    initSidebar();
     initTabs();
     initSearch();
     initCampusPicker();
@@ -591,7 +608,7 @@ function buildBuildingItems(layer, points, footprints) {
 function buildEventItems(layer, data) {
     const { cfg } = layer;
     clearPins(layer);
-    layer.items = (data.events || []).map((e, i) => {
+    layer.items = (data.events || []).filter((e) => !eventOver(e)).map((e, i) => {
         const item = {
             key: `event-${e.id}-${i}`,
             cat: 'event',
@@ -611,8 +628,8 @@ function buildEventItems(layer, data) {
 }
 
 function eventWhen(e) {
-    if (new Date(e.start) < new Date() && e.end) return `Until ${phoenixTime(e.end, { month: 'short', day: 'numeric' })}`;
-    return phoenixTime(e.start, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    if (eventStarted(e) && e.end) return `Until ${eventTime(e, e.end, { month: 'short', day: 'numeric' })}`;
+    return eventTime(e, e.start, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 function buildShuttleItems(layer) {
@@ -674,16 +691,32 @@ async function refreshShuttles() {
 }
 
 async function loadDining() {
+    const seq = campusSeq;
     try {
-        const seq = campusSeq;
         const data = campus.hasDiningHalls ? await getJson(`/api/dining?campus=${encodeURIComponent(campus.id)}`) : { halls: [] };
         if (seq !== campusSeq) return;
-        dining = data;
+        dining = { ...data, loadedAt: Date.now() };
     } catch (error) {
-        dining = { error: error.message, halls: [] };
+        if (seq !== campusSeq) return; // an old campus's request failed after the user moved on
+        dining = { error: error.message, halls: [], loadedAt: Date.now() };
     }
     updateStats();
     if (activeTab() === 'dining') renderSidebar();
+}
+
+// Dining hours and events change during the day; refresh them while the page stays open.
+const DINING_REFRESH_MS = 10 * 60_000;
+const EVENTS_REFRESH_MS = 15 * 60_000;
+setInterval(() => loadDining(), DINING_REFRESH_MS);
+setInterval(() => {
+    const layer = layers.event;
+    if (!layer?.visible || layer.status !== 'ready') return;
+    layer.status = 'idle';
+    loadCategory('event');
+}, EVENTS_REFRESH_MS);
+/** Refresh dining when the Dining tab opens and the data is more than 5 minutes old. */
+function refreshDiningIfStale() {
+    if (!dining || Date.now() - (dining.loadedAt || 0) > 5 * 60_000) loadDining();
 }
 
 /** Sun Devil Dining hall whose name matches a dining point, if any. */
@@ -738,11 +771,67 @@ function toggleLegend() {
     document.getElementById('legendTitle').setAttribute('aria-expanded', String(!collapsed));
 }
 
+// ========== LIST PANEL (sidebar) ==========
+// Wide screens: the panel is shown by default and collapses so the map takes the full width.
+// Narrow screens: it slides over the map and starts hidden. The wide-screen choice is remembered.
+const narrowScreen = matchMedia('(max-width: 768px)');
+
+function sidebarOpen() {
+    return narrowScreen.matches
+        ? document.getElementById('sidebar').classList.contains('open')
+        : !document.getElementById('main').classList.contains('sidebar-collapsed');
+}
+
+function syncSidebarButtons() {
+    const open = sidebarOpen();
+    const label = open ? 'Hide the list panel' : 'Show the list panel';
+    for (const id of ['sidebarToggle', 'sidebarEdge']) {
+        const btn = document.getElementById(id);
+        btn.setAttribute('aria-expanded', String(open));
+        btn.title = label;
+        if (id === 'sidebarEdge') btn.setAttribute('aria-label', label);
+    }
+}
+
+function setSidebarOpen(open, { focus = true } = {}) {
+    if (narrowScreen.matches) {
+        document.getElementById('sidebar').classList.toggle('open', open);
+    } else {
+        document.getElementById('main').classList.toggle('sidebar-collapsed', !open);
+        localStorage.setItem('asu-map-sidebar', open ? 'open' : 'collapsed');
+        // The map's size changes; let MapLibre redraw at the new width.
+        const sidebar = document.getElementById('sidebar');
+        const done = () => map?.resize();
+        if (reducedMotion.matches) done();
+        else {
+            sidebar.addEventListener('transitionend', done, { once: true });
+            setTimeout(done, 400);
+        }
+    }
+    syncSidebarButtons();
+    if (!focus) return;
+    // On phones the panel covers the map, so move focus into it; elsewhere focus stays on the toggle.
+    if (narrowScreen.matches) (open ? document.querySelector('.sidebar-tab.active') : document.getElementById('sidebarToggle'))?.focus();
+    announce(open ? 'List panel shown' : 'List panel hidden');
+}
+
 function toggleSidebar() {
-    const sidebar = document.getElementById('sidebar');
-    const open = sidebar.classList.toggle('open');
-    document.getElementById('sidebarToggle').setAttribute('aria-expanded', String(open));
-    if (open) document.querySelector('.sidebar-tab.active')?.focus();
+    setSidebarOpen(!sidebarOpen());
+}
+
+function initSidebar() {
+    // On phones the legend starts collapsed so it doesn't cover the map.
+    if (narrowScreen.matches && !document.querySelector('.map-legend').classList.contains('collapsed')) toggleLegend();
+    if (!narrowScreen.matches && localStorage.getItem('asu-map-sidebar') === 'collapsed') {
+        document.getElementById('main').classList.add('sidebar-collapsed');
+        map.resize();
+    }
+    syncSidebarButtons();
+    narrowScreen.addEventListener('change', () => {
+        document.getElementById('sidebar').classList.remove('open');
+        syncSidebarButtons();
+        map?.resize();
+    });
 }
 
 // ========== 3D / 2D AND THEME ==========
@@ -950,6 +1039,7 @@ function selectTab(tab, focus = false) {
     if (focus) tab.focus();
     const needs = { events: 'event', shuttles: 'shuttle', dining: 'dining' }[tab.dataset.tab];
     if (needs && !layers[needs].visible) toggleCategory(needs);
+    if (tab.dataset.tab === 'dining') refreshDiningIfStale();
     renderSidebar();
 }
 
@@ -1040,9 +1130,12 @@ function eventsTab() {
     if (!campus.hasEvents) return emptyState(`ASU Events doesn't list events for ${campus.label}.`);
     if (!layer.items.length) return emptyState(`No ${campus.label} events in the next 30 days.`);
     const byDay = new Map();
-    for (const item of layer.items) {
+    const now = Date.now();
+    const upcoming = layer.items.filter((item) => !eventOver(item.event, now));
+    if (!upcoming.length) return emptyState(`No ${campus.label} events in the next 30 days.`);
+    for (const item of upcoming) {
         const e = item.event;
-        const day = new Date(e.start) < new Date() ? 'Happening now' : phoenixTime(e.start, { weekday: 'long', month: 'long', day: 'numeric' });
+        const day = eventStarted(e, now) ? 'Happening now' : eventTime(e, e.start, { weekday: 'long', month: 'long', day: 'numeric' });
         if (!byDay.has(day)) byDay.set(day, []);
         byDay.get(day).push(item);
     }
@@ -1052,7 +1145,7 @@ function eventsTab() {
                 const cards = items
                     .map((item) => {
                         const e = item.event;
-                        const time = new Date(e.start) < new Date() ? eventWhen(e) : phoenixTime(e.start, { hour: 'numeric', minute: '2-digit' });
+                        const time = eventStarted(e) ? eventWhen(e) : eventTime(e, e.start, { hour: 'numeric', minute: '2-digit' });
                         const meta = [`🕐 ${time}`, e.cost && `🎟️ ${e.cost}`, !Number.isFinite(e.lat) && 'Not on map: opens event page'].filter(Boolean);
                         return card({ ...item, subtitle: e.location || 'Location TBA' }, { meta });
                     })
@@ -1121,7 +1214,7 @@ function updateStats() {
     const set = (id, value) => (document.getElementById(id).textContent = value);
     set('statBuildings', layers.building.status === 'ready' ? layers.building.items.length : '–');
     const soon = Date.now() + 7 * 86_400_000;
-    set('statEvents', layers.event.status === 'ready' ? layers.event.items.filter((i) => new Date(i.event.start) < soon).length : '–');
+    set('statEvents', layers.event.status === 'ready' ? layers.event.items.filter((i) => !eventOver(i.event) && Date.parse(i.event.start) < soon).length : '–');
     set('statBuses', shuttles ? (shuttles.buses || []).length : '–');
     set('statDining', dining && !dining.error ? `${dining.halls.filter((h) => h.openNow).length}/${dining.halls.length}` : '–');
 }

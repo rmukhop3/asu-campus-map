@@ -13,6 +13,8 @@ export type Campus = {
   where: string;
   /** Keep only buildings whose name contains one of these (upper case); for sites filed as "off campus". */
   nameIncludes?: string[];
+  /** IANA timezone for event times; Arizona (no daylight saving) unless set. */
+  timezone?: string;
   /** ASU Events location terms for this campus. */
   eventTerms: string[];
   /** Sun Devil Dining halls: display name -> [campus url key, location url key]. */
@@ -77,6 +79,7 @@ export const CAMPUSES: Campus[] = [
     group: 'Other ASU locations',
     where: offCampus,
     nameIncludes: ['ASU CALIFORNIA CENTER'],
+    timezone: 'America/Los_Angeles',
     eventTerms: ['Los Angeles', 'California'],
     diningHalls: {},
   },
@@ -86,6 +89,7 @@ export const CAMPUSES: Campus[] = [
     group: 'Other ASU locations',
     where: offCampus,
     nameIncludes: ["BARRETT & O'CONNOR", '1776 EYE STREET'],
+    timezone: 'America/New_York',
     eventTerms: ['Washington, D.C.'],
     diningHalls: {},
   },
@@ -142,6 +146,7 @@ export const CAMPUSES: Campus[] = [
 ];
 
 export const DEFAULT_CAMPUS = 'tempe';
+export const DEFAULT_TIMEZONE = 'America/Phoenix';
 
 export function campusById(id: string | undefined | null): Campus {
   return CAMPUSES.find((c) => c.id === id) || CAMPUSES.find((c) => c.id === DEFAULT_CAMPUS)!;

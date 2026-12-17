@@ -302,12 +302,27 @@
         /* Sidebar */
         .sidebar {
             width: 380px;
+            flex: none;
             background: var(--dark-card);
             border-right: 1px solid var(--dark-border);
             display: flex;
             flex-direction: column;
             overflow: hidden;
+            transition: width 0.25s ease, visibility 0.25s;
         }
+        /* Collapsed (wider screens): the map takes the full width. visibility keeps hidden
+           content out of the tab order and away from screen readers. */
+        .main-container.sidebar-collapsed .sidebar { width: 0; border-right: none; visibility: hidden; }
+        /* Edge tab on the panel's right edge, halfway down; it stays at the map's left edge when collapsed. */
+        .sidebar-edge {
+            position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 1001;
+            width: 18px; height: 56px; padding: 0; border: 1px solid var(--dark-border); border-left: none;
+            border-radius: 0 10px 10px 0; background: var(--dark-card); color: var(--text-secondary);
+            font-size: 14px; line-height: 1; cursor: pointer; box-shadow: 2px 0 8px rgba(0, 0, 0, 0.25);
+        }
+        .sidebar-edge:hover { color: var(--text-primary); background: var(--dark-hover); }
+        .sidebar-edge span { display: inline-block; transition: transform 0.25s; }
+        .main-container.sidebar-collapsed .sidebar-edge span { transform: rotate(180deg); }
 
         .sidebar-tabs {
             display: flex;
@@ -724,7 +739,7 @@
 
         .map-legend {
             bottom: 30px;
-            left: 20px;
+            left: 28px;
             background: var(--panel-bg);
             backdrop-filter: blur(10px);
             border: 1px solid var(--dark-border);
@@ -1563,7 +1578,20 @@
         .sidebar-toggle { display: none; }
         @media (max-width: 768px) {
             .sidebar-toggle { display: flex; }
+            .sidebar-edge { display: none; }
             .live-badge { display: none; }
+            /* Phone header: logo icon, a picker that shrinks to fit, List and theme buttons. */
+            .header { padding: 0 12px; gap: 8px; }
+            .logo { flex: none; }
+            h1.logo-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+            .campus-picker { margin-left: 0; flex: 1 1 auto; min-width: 0; }
+            .campus-picker select { width: 100%; max-width: none; min-width: 0; text-overflow: ellipsis; }
+            .header-actions { gap: 8px; flex: none; }
+            .header-btn { padding: 8px 10px; }
+            /* Keep the map visible: no stat cards (the tabs carry the same numbers), compact controls. */
+            .map-stats { display: none; }
+            .map-type-switcher { top: 12px; left: 12px; right: auto; }
+            .map-legend { left: 12px; bottom: 40px; max-height: 50%; }
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -1606,7 +1634,7 @@
             <div class="search-results" id="searchResults" role="listbox" aria-label="Search results"></div>
         </div>
         <div class="header-actions">
-            <button class="header-btn sidebar-toggle" id="sidebarToggle" aria-controls="sidebar" aria-expanded="false" onclick="toggleSidebar()">☰ List</button>
+            <button class="header-btn sidebar-toggle" id="sidebarToggle" aria-controls="sidebar" aria-expanded="true" onclick="toggleSidebar()" title="Hide the list panel">☰ List</button>
             <div class="live-badge" title="Data loads live from ASU's public services">
                 <span class="live-dot" aria-hidden="true"></span>
                 <span>Live ASU data</span>
@@ -1630,6 +1658,7 @@
 
         <!-- Map -->
         <section class="map-container" aria-label="Campus map">
+            <button class="sidebar-edge" id="sidebarEdge" onclick="toggleSidebar()" aria-controls="sidebar" aria-expanded="true" aria-label="Hide the list panel" title="Hide the list panel"><span aria-hidden="true">◀</span></button>
             <div id="map" tabindex="-1"></div>
 
             <!-- Map Type Switcher -->

@@ -4,7 +4,7 @@
 // The query follows the AI platform's asu_events tool.
 import { defineHandler } from 'void';
 import { campusBuildings, matchBuilding, type Building } from '../../src/server/buildings';
-import { campusById, type Campus } from '../../src/server/campuses';
+import { campusById, DEFAULT_TIMEZONE, type Campus } from '../../src/server/campuses';
 import { cached, fetchJson, plain } from '../../src/server/util';
 
 const SITE = 'https://asuevents.asu.edu';
@@ -28,7 +28,7 @@ const FIELDS = [
   'field_asu_events_event_type',
 ].join(',');
 
-type Occurrence = { value: string; end_value?: string };
+type Occurrence = { value: string; end_value?: string; timezone?: string };
 
 function query(terms: string[], startSec: number, endSec: number): URLSearchParams {
   const params = new URLSearchParams({
@@ -114,6 +114,8 @@ async function loadEvents(campus: Campus) {
       id: String(a.drupal_internal__nid),
       title: plain(a.title, 200),
       start: new Date(occ.value).toISOString(),
+      // The calendar's own timezone when it has one, else the campus's.
+      timezone: occ.timezone || campus.timezone || DEFAULT_TIMEZONE,
       end: occ.end_value ? new Date(occ.end_value).toISOString() : null,
       occurrences: dates.length > 1 ? dates.length : undefined,
       when: plain(a.field_asu_events_date_time_text, 160) || undefined,

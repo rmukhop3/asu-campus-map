@@ -54,13 +54,17 @@ export function campusBuildings(campus: Campus): Promise<Building[]> {
 export function matchBuilding(location: string, buildings: Building[]): Building | null {
   if (!location) return null;
   const byCode = new Map(buildings.map((b) => [b.code, b]));
-  // Room codes like "COOR 170" or "RBH197", and whole-word codes like "MUSIC".
-  for (const m of location.matchAll(/\b([A-Za-z]{2,6})[\s-]?[A-Za-z]?\d{1,4}[A-Za-z]?\b/g)) {
-    const hit = byCode.get(m[1].toUpperCase());
+  // 1. Whole codes, including ones with digits: "ISTB1 401", "MU Ballroom", "Music building".
+  //    Two- and three-letter codes must be written in capitals, so words like "Art" don't match.
+  for (const token of location.match(/[A-Za-z0-9]{2,8}/g) || []) {
+    if (token.length <= 3 && token !== token.toUpperCase()) continue;
+    if (/^\d+$/.test(token)) continue;
+    const hit = byCode.get(token.toUpperCase());
     if (hit) return hit;
   }
-  for (const token of location.match(/[A-Za-z]{4,6}/g) || []) {
-    const hit = byCode.get(token.toUpperCase());
+  // 2. Codes with a room number attached: "COOR170", "RBH197", "BYENG-210".
+  for (const m of location.matchAll(/\b([A-Za-z]{2,6})[\s-]?[A-Za-z]?\d{1,4}[A-Za-z]?\b/g)) {
+    const hit = byCode.get(m[1].toUpperCase());
     if (hit) return hit;
   }
   for (const part of location.split(/[,;|/]| and | & /i).map((p) => p.trim()).filter(Boolean)) {
