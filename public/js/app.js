@@ -713,7 +713,7 @@ const EVENTS_REFRESH_MS = 15 * 60_000;
 setInterval(() => loadDining(), DINING_REFRESH_MS);
 setInterval(() => {
     const layer = layers.event;
-    if (!layer?.visible || layer.status !== 'ready') return;
+    if (!layer?.visible || !['ready', 'error'].includes(layer.status)) return; // errored layers retry too
     layer.status = 'idle';
     loadCategory('event');
 }, EVENTS_REFRESH_MS);
@@ -843,6 +843,12 @@ function toggleSidebar() {
     setSidebarOpen(!sidebarOpen());
 }
 
+/** The places list may be hidden (phone, or collapsed on desktop): open it before moving focus there. */
+function skipToList(e) {
+    e.preventDefault();
+    if (!sidebarOpen()) setSidebarOpen(true, { focus: false });
+    document.getElementById('sidebarContent').focus();
+}
 function initSidebar() {
     // On phones the legend starts collapsed so it doesn't cover the map.
     if (narrowScreen.matches && !document.querySelector('.map-legend').classList.contains('collapsed')) toggleLegend();
@@ -1281,7 +1287,11 @@ function chooseSearchResult(index) {
     const item = searchMatches[index];
     if (!item) return;
     closeSearch();
-    if (narrowScreen.matches) toggleSearchBar(false);
+    if (narrowScreen.matches) {
+        toggleSearchBar(false);
+        // The search input is now hidden; the Search button is the popup's return-focus target.
+        document.getElementById('searchToggle')?.focus();
+    }
     focusItem(item.cat, item.key);
 }
 
@@ -1340,6 +1350,8 @@ function initSearch() {
 function toggleSearchBar(force) {
     const header = document.querySelector('.header');
     const open = force ?? !header.classList.contains('search-open');
+    // The search bar sits under the list's stacking level, so close the phone list first.
+    if (open && narrowScreen.matches && sidebarOpen()) setSidebarOpen(false, { focus: false });
     header.classList.toggle('search-open', open);
     document.getElementById('searchToggle').setAttribute('aria-expanded', String(open));
     if (open) document.getElementById('searchInput').focus();
@@ -1452,8 +1464,10 @@ async function getDirections(cat, key) {
         showToast('success', 'Route found', `${mode.verb} to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
     } catch {
         if (seq !== directionsSeq) return;
+        // A failed route to a new destination must not leave the old destination's route on screen.
+        if (newTarget) closeDirections();
         // Keep the mode buttons matching the route still on screen.
-        if (lastRouteMode && routeGeojson) directionsMode = lastRouteMode;
+        else if (lastRouteMode && routeGeojson) directionsMode = lastRouteMode;
         document.querySelectorAll('.directions-mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === directionsMode)));
         showToast('warning', 'No route', `Could not calculate a ${mode.verb.toLowerCase()} route`);
     }
@@ -1464,14 +1478,19 @@ let lastRouteMode = null;
 function clearPadding() {
     const m = map.getContainer().getBoundingClientRect();
     const pad = { top: 40, bottom: 40, left: 40, right: 40 };
-    for (const sel of ['#directionsPanel.active', '.map-legend:not(.collapsed)', '.map-stats']) {
+    // Each overlay is anchored to a known edge: stats at the top, legend at the left, and the
+    // directions panel at the bottom on phones (<= 768 px viewport) or the right otherwise.
+    const overlays = [
+        ['#directionsPanel.active', narrowScreen.matches ? 'bottom' : 'right'],
+        ['.map-legend:not(.collapsed)', 'left'],
+        ['.map-stats', 'top'],
+    ];
+    for (const [sel, edge] of overlays) {
         const el = document.querySelector(sel);
         if (!el || !el.checkVisibility()) continue;
         const r = el.getBoundingClientRect();
-        if (r.width >= m.width * 0.6) pad.bottom = Math.max(pad.bottom, m.bottom - r.top + 20); // full-width (phone) panel
-        else if (r.top - m.top <= 40 && r.height < m.height * 0.25) pad.top = Math.max(pad.top, r.bottom - m.top + 20); // top strip (stat cards)
-        else if (r.left - m.left > m.width / 2) pad.right = Math.max(pad.right, m.right - r.left + 20);
-        else pad.left = Math.max(pad.left, r.right - m.left + 20);
+        const need = { top: r.bottom - m.top, bottom: m.bottom - r.top, left: r.right - m.left, right: m.right - r.left }[edge] + 20;
+        pad[edge] = Math.max(pad[edge], need);
     }
     // Leave at least a 120 px window for the route.
     const fit = (a, b, size) => {
