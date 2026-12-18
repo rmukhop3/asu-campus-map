@@ -312,7 +312,9 @@
         }
         /* Collapsed (wider screens): the map takes the full width. visibility keeps hidden
            content out of the tab order and away from screen readers. */
-        .main-container.sidebar-collapsed .sidebar { width: 0; border-right: none; visibility: hidden; }
+        @media (min-width: 769px) {
+            .main-container.sidebar-collapsed .sidebar { width: 0; border-right: none; visibility: hidden; }
+        }
         /* Edge tab on the panel's right edge, halfway down; it stays at the map's left edge when collapsed. */
         .sidebar-edge {
             position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 1001;
@@ -1452,7 +1454,7 @@
         [data-theme="dark"] .info-window h3 { color: var(--asu-gold); }
         [data-theme="light"] .card-code { background: rgba(140, 29, 64, 0.1); }
         /* Darker badge text on light backgrounds (WCAG AA 4.5:1). */
-        [data-theme="light"] .status-badge.open { color: #15803d; }
+        [data-theme="light"] .status-badge.open { color: #166534; }
         [data-theme="light"] .status-badge.busy { color: #92400e; }
         [data-theme="light"] .status-badge.soon { color: #6d28d9; }
         [data-theme="light"] .status-badge.live { color: var(--asu-maroon); }

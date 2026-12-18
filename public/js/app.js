@@ -613,7 +613,7 @@ function buildEventItems(layer, data) {
     clearPins(layer);
     layer.items = (data.events || []).filter((e) => !eventOver(e)).map((e, i) => {
         const item = {
-            key: `event-${e.id}-${i}`,
+            key: `event-${e.id}`,
             cat: 'event',
             name: plain(e.title),
             subtitle: [eventWhen(e), e.location].filter(Boolean).join(' · '),
@@ -783,13 +783,10 @@ function hideCategory(id) {
 }
 
 function toggleCategory(id) {
-    const restoreFocus = document.activeElement?.closest?.('#legendItems') ? id : null;
     if (layers[id].visible) hideCategory(id);
     else showCategory(id);
     renderLegend();
     renderSidebar();
-    // The legend re-renders, so put focus back on the same toggle.
-    if (restoreFocus) document.querySelector(`#legendItems [onclick="toggleCategory('${restoreFocus}')"]`)?.focus();
 }
 
 function toggleLegend() {
@@ -955,9 +952,11 @@ function findItem(cat, key) {
 function showDetailModal(cat, key) {
     const item = findItem(cat, key);
     if (!item) return;
+    // Opened from a popup button: return focus to whatever opened the popup (pin, card or result).
+    const active = document.activeElement;
+    modalOpener = active?.closest?.('.maplibregl-popup') ? popupOpener || document.getElementById('map') : active;
     popup.remove();
     const cfg = layers[cat].cfg;
-    modalOpener = document.activeElement;
     document.getElementById('detailModalContent').innerHTML = `
         <div class="modal-header">
             <button class="modal-close" onclick="closeDetailModal()" aria-label="Close details">✕</button>
@@ -1023,13 +1022,19 @@ function focusItem(cat, key) {
         renderLegend();
     }
     // On phones the list covers the map; close it so the place is visible.
-    if (narrowScreen.matches && sidebarOpen()) setSidebarOpen(false, { focus: false });
+    // The card that was activated is now hidden, so the List toggle becomes the popup's return-focus target.
+    if (narrowScreen.matches && sidebarOpen()) {
+        setSidebarOpen(false, { focus: false });
+        document.getElementById('sidebarToggle')?.focus();
+    }
     moveCamera({ center: [item.lng, item.lat], zoom: 18, ...(view === '3d' ? { pitch: VIEW_3D.pitch } : {}) });
     openPopup(item, null, { focus: true });
 }
 
 // ========== LEGEND (layer toggles) ==========
 function renderLegend() {
+    // Re-rendering replaces the buttons; keep keyboard focus on the same toggle (also after async loads).
+    const focusedToggle = document.activeElement?.closest?.('#legendItems')?.getAttribute('onclick');
     const groups = {};
     for (const { cfg } of Object.values(layers)) (groups[cfg.group] ||= []).push(cfg);
     document.getElementById('legendItems').innerHTML = Object.entries(groups)
@@ -1049,6 +1054,7 @@ function renderLegend() {
                     .join(''),
         )
         .join('');
+    if (focusedToggle) document.querySelector(`#legendItems [onclick="${focusedToggle}"]`)?.focus();
 }
 
 // ========== SIDEBAR ==========
@@ -1090,6 +1096,8 @@ const expanded = new Set();
 function toggleExpanded(cat) {
     expanded.has(cat) ? expanded.delete(cat) : expanded.add(cat);
     renderSidebar();
+    // The list re-rendered; keep focus on this section's See all / Show fewer button.
+    document.querySelector(`#sidebarContent [onclick="toggleExpanded('${cat}')"]`)?.focus();
 }
 
 function renderSidebar() {
@@ -1423,10 +1431,6 @@ async function getDirections(cat, key) {
         setSourceData('route', routeGeojson);
         if (map.getLayer('route-line')) map.setPaintProperty('route-line', 'line-color', mode.color);
         const bounds = route.geometry.coordinates.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(route.geometry.coordinates[0], route.geometry.coordinates[0]));
-        // Keep the route clear of the directions panel (right) and the legend (left).
-        const wide = map.getContainer().clientWidth > 900;
-        const padding = wide ? { top: 120, bottom: 80, left: 260, right: 400 } : { top: 80, bottom: 280, left: 30, right: 30 };
-        map.fitBounds(bounds, { padding, maxZoom: 18, animate: !reducedMotion.matches });
         document.getElementById('dirIcon').textContent = mode.icon;
         document.getElementById('dirModeLabel').textContent = mode.label;
         const from = userLocated ? 'your location' : `the center of ${campus.label}`;
@@ -1441,12 +1445,42 @@ async function getDirections(cat, key) {
         const panel = document.getElementById('directionsPanel');
         const wasOpen = panel.classList.contains('active');
         panel.classList.add('active');
+        // Fit the route into the part of the map the panel, legend and stats don't cover.
+        map.fitBounds(bounds, { padding: clearPadding(), maxZoom: 18, animate: !reducedMotion.matches });
         if (!wasOpen) document.getElementById('directionsTitle').focus();
+        lastRouteMode = directionsMode;
         showToast('success', 'Route found', `${mode.verb} to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
     } catch {
         if (seq !== directionsSeq) return;
+        // Keep the mode buttons matching the route still on screen.
+        if (lastRouteMode && routeGeojson) directionsMode = lastRouteMode;
+        document.querySelectorAll('.directions-mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === directionsMode)));
         showToast('warning', 'No route', `Could not calculate a ${mode.verb.toLowerCase()} route`);
     }
+}
+let lastRouteMode = null;
+
+/** Map padding that keeps fitted content clear of the overlays actually on screen. */
+function clearPadding() {
+    const m = map.getContainer().getBoundingClientRect();
+    const pad = { top: 40, bottom: 40, left: 40, right: 40 };
+    for (const sel of ['#directionsPanel.active', '.map-legend:not(.collapsed)', '.map-stats']) {
+        const el = document.querySelector(sel);
+        if (!el || !el.checkVisibility()) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width >= m.width * 0.6) pad.bottom = Math.max(pad.bottom, m.bottom - r.top + 20); // full-width (phone) panel
+        else if (r.top - m.top < 20 && r.bottom - m.top < m.height * 0.25) pad.top = Math.max(pad.top, r.bottom - m.top + 20); // top strip
+        else if (r.left - m.left > m.width / 2) pad.right = Math.max(pad.right, m.right - r.left + 20);
+        else pad.left = Math.max(pad.left, r.right - m.left + 20);
+    }
+    // Leave at least a 120 px window for the route.
+    const fit = (a, b, size) => {
+        const over = pad[a] + pad[b] + 120 - size;
+        if (over > 0) { pad[a] = Math.max(20, pad[a] - over / 2); pad[b] = Math.max(20, pad[b] - over / 2); }
+    };
+    fit('left', 'right', m.width);
+    fit('top', 'bottom', m.height);
+    return pad;
 }
 let directionsSeq = 0;
 
