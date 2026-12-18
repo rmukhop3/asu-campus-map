@@ -1492,6 +1492,19 @@
             background-position: right 6px center, right 1px center; background-size: 5px 5px; background-repeat: no-repeat;
         }
         .campus-picker select option, .campus-picker select optgroup { background: var(--dark-card); color: var(--text-primary); }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+        .location-card:focus-visible, .search-result-item:focus-visible, .card-btn:focus-visible { outline: 2px solid var(--asu-gold); outline-offset: 2px; }
+        .card-actions { display: flex; gap: 8px; }
+        .card-actions .card-btn { flex: 1; text-align: center; cursor: pointer; }
+        /* Phone header: logo icon, a picker that shrinks to fit, and the theme button. */
+        @media (max-width: 768px) {
+            .header { padding: 0 12px; gap: 8px; }
+            .logo { flex: none; }
+            .logo-text, .live-badge { display: none; }
+            .campus-picker { margin-left: 0; flex: 1 1 0; min-width: 0; }
+            .campus-picker select { width: 100%; max-width: none; min-width: 0; text-overflow: ellipsis; }
+            .header-actions { gap: 8px; flex: none; }
+        }
         .view-toggle { font-weight: 700; font-size: 12px; }
         .theme-btn { font-size: 16px; padding: 8px 12px; }
     </style>

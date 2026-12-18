@@ -49,7 +49,22 @@ const esc = (v) =>
 const plain = (v) => String(v ?? '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 const safeUrl = (u) => (/^https:\/\//i.test(String(u || '')) ? String(u) : '');
 const words = (s) => new Set(String(s || '').toLowerCase().match(/[a-z0-9]+/g) || []);
-const phoenixTime = (iso, opts) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Phoenix', ...opts });
+const PHOENIX_TZ = 'America/Phoenix';
+const phoenixTime = (iso, opts) => new Date(iso).toLocaleString('en-US', { timeZone: PHOENIX_TZ, ...opts });
+
+/** Format an event time in the event's own timezone; outside Arizona, clock times show the zone (e.g. "EST"). */
+function eventTime(e, iso, opts) {
+    const timeZone = e.timezone || campus.timezone || PHOENIX_TZ;
+    const withZone = timeZone !== PHOENIX_TZ && opts.hour ? { timeZoneName: 'short' } : {};
+    try {
+        return new Date(iso).toLocaleString('en-US', { timeZone, ...opts, ...withZone });
+    } catch {
+        return phoenixTime(iso, opts); // unknown timezone name from the calendar
+    }
+}
+const EVENT_NO_END_MS = 2 * 3600_000; // events without an end time count as over two hours after they start
+const eventOver = (e, now = Date.now()) => (e.end ? Date.parse(e.end) : Date.parse(e.start) + EVENT_NO_END_MS) < now;
+const eventStarted = (e, now = Date.now()) => Date.parse(e.start) <= now;
 
 async function getJson(url) {
     const res = await fetch(url, { signal: AbortSignal.timeout(25_000) });
@@ -532,7 +547,7 @@ function buildBuildingItems(layer, points, footprints) {
 function buildEventItems(layer, data) {
     const { cfg } = layer;
     clearPins(layer);
-    layer.items = (data.events || []).map((e, i) => {
+    layer.items = (data.events || []).filter((e) => !eventOver(e)).map((e, i) => {
         const item = {
             key: `event-${e.id}-${i}`,
             cat: 'event',
@@ -552,8 +567,8 @@ function buildEventItems(layer, data) {
 }
 
 function eventWhen(e) {
-    if (new Date(e.start) < new Date() && e.end) return `Until ${phoenixTime(e.end, { month: 'short', day: 'numeric' })}`;
-    return phoenixTime(e.start, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    if (eventStarted(e) && e.end) return `Until ${eventTime(e, e.end, { month: 'short', day: 'numeric' })}`;
+    return eventTime(e, e.start, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 function buildShuttleItems(layer) {
@@ -622,16 +637,30 @@ async function refreshShuttles() {
 }
 
 async function loadDining() {
+    const seq = campusSeq;
     try {
-        const seq = campusSeq;
         const data = campus.hasDiningHalls ? await getJson(`/api/dining?campus=${encodeURIComponent(campus.id)}`) : { halls: [] };
         if (seq !== campusSeq) return;
-        dining = data;
+        dining = { ...data, loadedAt: Date.now() };
     } catch (error) {
-        dining = { error: error.message, halls: [] };
+        if (seq !== campusSeq) return; // an old campus's request failed after the user moved on
+        dining = { error: error.message, halls: [], loadedAt: Date.now() };
     }
     updateStats();
     if (activeTab() === 'dining') renderSidebar();
+}
+
+// Dining hours and events change during the day; refresh them while the page stays open.
+setInterval(() => loadDining(), 10 * 60_000);
+setInterval(() => {
+    const layer = layers.event;
+    if (!layer?.visible || layer.status !== 'ready') return;
+    layer.status = 'idle';
+    loadCategory('event');
+}, 15 * 60_000);
+/** Refresh dining when the Dining tab opens and the data is more than 5 minutes old. */
+function refreshDiningIfStale() {
+    if (!dining || Date.now() - (dining.loadedAt || 0) > 5 * 60_000) loadDining();
 }
 
 /** Sun Devil Dining hall whose name matches a dining point, if any. */
@@ -826,6 +855,7 @@ function initTabs() {
         tab.addEventListener('click', () => {
             document.querySelectorAll('.sidebar-tab').forEach((t) => t.classList.remove('active'));
             tab.classList.add('active');
+            if (tab.dataset.tab === 'dining') refreshDiningIfStale();
             const needs = { events: 'event', shuttles: 'shuttle', dining: 'dining' }[tab.dataset.tab];
             if (needs && !layers[needs].visible) toggleCategory(needs);
             renderSidebar();
@@ -845,9 +875,16 @@ function renderSidebar() {
         tab === 'events' ? eventsTab() : tab === 'dining' ? diningTab() : tab === 'shuttles' ? shuttlesTab() : exploreTab();
 }
 
+/** Enter or Space on a focused card activates it, like a button. */
+function cardKey(e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+        e.preventDefault();
+        e.currentTarget.click();
+    }
+}
 function card(item, { badge = '', meta = [] } = {}) {
     const cfg = layers[item.cat].cfg;
-    return `<div class="location-card" onclick="focusItem('${item.cat}','${esc(item.key)}')">
+    return `<div class="location-card" role="button" tabindex="0" onclick="focusItem('${item.cat}','${esc(item.key)}')" onkeydown="cardKey(event)">
         <div class="card-top">
             <div class="card-info">
                 <div class="card-icon" style="background:${cfg.color}22">${cfg.icon}</div>
@@ -901,11 +938,12 @@ function eventsTab() {
     const layer = layers.event;
     if (layer.status !== 'ready') return emptyState(layer.status === 'error' ? `Couldn't load events: ${layer.error}` : 'Loading ASU events…');
     if (!campus.hasEvents) return emptyState(`ASU Events doesn't list events for ${campus.label}.`);
-    if (!layer.items.length) return emptyState(`No ${campus.label} events in the next 30 days.`);
+    if (!layer.items.length || layer.items.every((i) => eventOver(i.event))) return emptyState(`No ${campus.label} events in the next 30 days.`);
     const byDay = new Map();
     for (const item of layer.items) {
         const e = item.event;
-        const day = new Date(e.start) < new Date() ? 'Happening now' : phoenixTime(e.start, { weekday: 'long', month: 'long', day: 'numeric' });
+        if (eventOver(e)) continue; // ended since the feed loaded
+        const day = eventOver(e) ? null : eventStarted(e) ? 'Happening now' : eventTime(e, e.start, { weekday: 'long', month: 'long', day: 'numeric' });
         if (!byDay.has(day)) byDay.set(day, []);
         byDay.get(day).push(item);
     }
@@ -915,7 +953,7 @@ function eventsTab() {
                 const cards = items
                     .map((item) => {
                         const e = item.event;
-                        const time = new Date(e.start) < new Date() ? eventWhen(e) : phoenixTime(e.start, { hour: 'numeric', minute: '2-digit' });
+                        const time = eventStarted(e) ? eventWhen(e) : eventTime(e, e.start, { hour: 'numeric', minute: '2-digit' });
                         const meta = [`🕐 ${time}`, e.cost && `🎟️ ${e.cost}`, !Number.isFinite(e.lat) && 'Not on map: opens event page'].filter(Boolean);
                         return card({ ...item, subtitle: e.location || 'Location TBA' }, { meta });
                     })
@@ -936,12 +974,12 @@ function diningTab() {
             const badge = `<span class="status-badge ${h.openNow ? 'open' : 'busy'}">${h.openNow ? 'Open now' : 'Closed now'}</span>`;
             const meta = h.meals.length ? h.meals.map((m) => `${m.meal} ${m.hours}`) : ['Closed today'];
             const url = esc(safeUrl(h.url));
-            const onclick = point ? `focusItem('dining','${esc(point.key)}')` : `window.open('${url}','_blank','noopener')`;
-            return `<div class="location-card" onclick="${onclick}">
+            const mapButton = point ? `<button class="card-btn" onclick="focusItem('dining','${esc(point.key)}')">Show on map<span class="sr-only">: ${esc(h.name)}</span></button>` : '';
+            return `<div class="location-card">
                 <div class="card-top"><div class="card-info"><div class="card-icon" style="background:#06b6d422">🍽️</div>
                 <div><div class="card-title">${esc(h.name)}</div>${h.schedule && h.schedule !== 'Standard' ? `<div class="card-subtitle">${esc(h.schedule)} hours</div>` : ''}</div></div>${badge}</div>
                 <div class="card-meta">${meta.map((m) => `<div class="card-meta-item">🕐 ${esc(m)}</div>`).join('')}</div>
-                <div class="card-actions"><a class="card-btn secondary" href="${url}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Today's menu</a></div>
+                <div class="card-actions">${mapButton}<a class="card-btn secondary" href="${url}" target="_blank" rel="noopener">Today's menu</a></div>
             </div>`;
         })
         .join('');
@@ -1007,7 +1045,7 @@ function initSearch() {
                   .slice(0, 10)
                   .map((item) => {
                       const cfg = layers[item.cat].cfg;
-                      return `<div class="search-result-item" onclick="focusItem('${item.cat}','${esc(item.key)}');closeSearch()">
+                      return `<div class="search-result-item" role="button" tabindex="0" onkeydown="cardKey(event)" onclick="focusItem('${item.cat}','${esc(item.key)}');closeSearch()">
                         <div class="search-result-icon" style="background:${cfg.color}22">${cfg.icon}</div>
                         <div class="search-result-info"><h4>${esc(item.name)}</h4><p>${esc([item.code, cfg.label].filter(Boolean).join(' • '))}</p></div>
                     </div>`;
@@ -1066,9 +1104,11 @@ async function getDirections(cat, key) {
     const dest = findItem(cat, key);
     if (!dest || !Number.isFinite(dest.lat)) return;
     popup.remove();
+    const seq = ++directionsSeq;
     const url = `${ROUTING_URL}/${userPosition.lng},${userPosition.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
     try {
         const data = await getJson(url);
+        if (seq !== directionsSeq) return; // the campus changed or a newer request replaced this one
         if (data.code !== 'Ok' || !data.routes?.length) throw new Error(data.message || 'No route');
         const route = data.routes[0];
         routeGeojson = { type: 'Feature', properties: {}, geometry: route.geometry };
@@ -1083,11 +1123,14 @@ async function getDirections(cat, key) {
         document.getElementById('directionsPanel').classList.add('active');
         showToast('success', 'Route found', `Walking to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
     } catch {
+        if (seq !== directionsSeq) return;
         showToast('warning', 'No route', 'Could not calculate a walking route');
     }
 }
 
+let directionsSeq = 0;
 function closeDirections() {
+    directionsSeq++; // drop any route request still in flight
     document.getElementById('directionsPanel').classList.remove('active');
     routeGeojson = null;
     setSourceData('route', emptyFc());
