@@ -1034,7 +1034,7 @@ function focusItem(cat, key) {
 // ========== LEGEND (layer toggles) ==========
 function renderLegend() {
     // Re-rendering replaces the buttons; keep keyboard focus on the same toggle (also after async loads).
-    const focusedToggle = document.activeElement?.closest?.('#legendItems')?.getAttribute('onclick');
+    const focusedToggle = document.activeElement?.closest?.('#legendItems button')?.getAttribute('onclick');
     const groups = {};
     for (const { cfg } of Object.values(layers)) (groups[cfg.group] ||= []).push(cfg);
     document.getElementById('legendItems').innerHTML = Object.entries(groups)
@@ -1469,7 +1469,7 @@ function clearPadding() {
         if (!el || !el.checkVisibility()) continue;
         const r = el.getBoundingClientRect();
         if (r.width >= m.width * 0.6) pad.bottom = Math.max(pad.bottom, m.bottom - r.top + 20); // full-width (phone) panel
-        else if (r.top - m.top < 20 && r.bottom - m.top < m.height * 0.25) pad.top = Math.max(pad.top, r.bottom - m.top + 20); // top strip
+        else if (r.top - m.top <= 40 && r.height < m.height * 0.25) pad.top = Math.max(pad.top, r.bottom - m.top + 20); // top strip (stat cards)
         else if (r.left - m.left > m.width / 2) pad.right = Math.max(pad.right, m.right - r.left + 20);
         else pad.left = Math.max(pad.left, r.right - m.left + 20);
     }
