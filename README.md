@@ -1,69 +1,72 @@
 # ASU Campus Map
 
-An interactive campus map for Arizona State University (Tempe campus) built with Google Maps JavaScript API.
+An interactive map of Arizona State University's campuses, built on live ASU data. No API keys are needed.
 
 ## Features
 
-- 🗺️ Interactive Google Maps with custom ASU styling
-- 📍 Campus locations: libraries, buildings, dining, recreation, parking
-- 🔍 Search functionality for buildings and locations
-- 🚶 Walking directions between locations
-- 🔥 Heatmap visualization for campus activity
-- 📱 Responsive design for mobile and desktop
+- 📍 Campus picker: Tempe (default), Downtown Phoenix, Polytechnic and West Valley, plus SkySong, the ASU California Center, the Washington, D.C. center, Research Park, the Chandler Innovation Center, Health Futures Center, Kerr Cultural Center, Phoenix Municipal Stadium and Tontozona. Link to one with `?campus=<id>` (ids are in `src/server/campuses.ts`)
+- 🏙 3D campus view by default (MapLibre), using ASU's official building footprints and heights, with a one-click switch to a flat 2D map
+- 🌗 Light and dark mode (follows the system setting until you choose); both choices are remembered
+- 🛰 Map, satellite and hybrid base maps (OpenFreeMap and Esri imagery)
+- 🏛 Buildings, libraries, dining, parking, light rail, DART stops, accessible entrances, all-gender restrooms, drinking fountains, emergency call boxes, AEDs and campus police from the official ASU campus map
+- 🎉 Upcoming events for the selected campus from ASU Events, pinned to their buildings
+- 🍽 Today's dining hall hours and open/closed status from Sun Devil Dining (Tempe, Downtown Phoenix, Polytechnic and West Valley)
+- 🚌 Live ASU shuttle positions and next arrivals, refreshed every 20 seconds
+- 🔍 Search by building name or code (e.g. `COOR`, `Hayden Library`)
+- 🚶 Walking directions (OSRM foot routing on OpenStreetMap data)
 
-## Setup
+## Data sources
 
-### 1. Get a Google Maps API Key
+| Data | Source | Fetched by |
+|---|---|---|
+| Buildings and campus services | ASU campus map ArcGIS layers (`gisprodportal.asu.edu`), the data behind [asu.edu/about/map](https://www.asu.edu/about/map) | Browser |
+| Events | [ASU Events](https://asuevents.asu.edu) JSON:API | `routes/api/events.ts` |
+| Dining hours | [Sun Devil Dining](https://asu.mydininghub.com/en) GraphQL API | `routes/api/dining.ts` |
+| Shuttles | Peak Transit, the feed behind the [ASU shuttle tracker](https://asu-shuttles.rider.peaktransit.com/) | `routes/api/shuttles.ts` |
+| Base map | [OpenFreeMap](https://openfreemap.org) and Esri World Imagery | Browser |
 
-1. Go to [Google Cloud Console](https://console.cloud.google.com/google/maps-apis)
-2. Create a new project or select an existing one
-3. Enable these APIs:
-   - Maps JavaScript API
-   - Directions API
-   - Places API
-4. Create an API key under "Credentials"
-5. (Recommended) Restrict the API key to your domain for security
+Events, dining and shuttles go through server routes because those services don't allow browser requests from other sites. The shuttle route also keeps Peak Transit's rider key on the server. Each route caches its upstream data: events for 15 minutes, dining hours for 30 minutes, shuttle positions for 15 seconds.
 
-### 2. Configure Environment Variables
+The queries follow the ASU tools in the AI platform (`aiml-enterprise-ai-llm-platform-image-library`, `containers/lambda/query/src/tools/`).
 
-Copy the example environment file and add your API key:
+## Development
 
-```bash
-cp .env.example .env
-```
-
-Edit `.env` and replace `YOUR_API_KEY_HERE` with your actual Google Maps API key:
-
-```
-GOOGLE_MAPS_API_KEY=your_actual_api_key_here
-```
-
-### 3. Run the Development Server
+Requires Node.js 24.22+ or 26.12+.
 
 ```bash
-python3 server.py
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # production build
+npm run preview    # serve the production build locally
 ```
 
-Then open http://localhost:8000 in your browser.
+## Deployment
 
-## Project Structure
+The app is a [Void](https://void.cloud) app (static pages plus server routes on a Cloudflare Worker), hosted on ASU Vibe Hosting:
 
-```
-├── campus-map.html    # Main application file
-├── server.py          # Development server (injects API key)
-├── .env               # Your API key (do not commit!)
-├── .env.example       # Template for environment variables
-├── .gitignore         # Git ignore rules
-└── README.md          # This file
+```bash
+void connect 'void.services.asu.edu'   # once per checkout
+npm run deploy                          # void deploy
 ```
 
-## Security Notes
+## Project structure
 
-⚠️ **Never commit your `.env` file to version control!**
-
-- The `.gitignore` is configured to exclude `.env` files
-- Use `.env.example` as a template for others to set up their own keys
-- Consider restricting your API key in Google Cloud Console
+```
+├── index.html            # The map app (3D by default, 2D toggle, light/dark mode)
+├── campus-3d.html        # Redirect for the old 3D page URL
+├── public/js/
+│   ├── layers.js         # Map categories and their ASU data sources
+│   └── app.js            # Map app
+├── routes/api/           # Server routes (Void file-based routing)
+│   ├── campuses.ts       # GET /api/campuses (campus picker list)
+│   ├── events.ts         # GET /api/events?campus=<id>
+│   ├── dining.ts         # GET /api/dining?campus=<id>
+│   ├── shuttles.ts       # GET /api/shuttles
+│   └── health.ts         # GET /api/health
+├── src/server/           # Server helpers: campus list, caching, building matching
+├── vite.config.ts        # Vite + voidPlugin(), two HTML entry pages
+└── void.config.ts        # Void project config
+```
 
 ## License
 

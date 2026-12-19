@@ -12,6 +12,7 @@
             --asu-gold: #FFC627;
             --asu-gold-light: #FFD54F;
             --dark-bg: #0a0a0a;
+            --on-gold: #0a0a0a; /* text on gold buttons stays dark in both themes */
             --dark-card: #141414;
             --dark-hover: #1f1f1f;
             --dark-border: #2a2a2a;
@@ -26,6 +27,37 @@
             --pink: #ec4899;
             --cyan: #06b6d4;
             --orange: #f97316;
+            --panel-bg: rgba(20, 20, 20, 0.95);
+            --panel-bg-strong: rgba(20, 20, 20, 0.98);
+            --header-bg: rgba(10, 10, 10, 0.95);
+            --popup-bg: #1c1c1c;
+            --popup-text: #c4c8cf;
+            --popup-btn2-bg: #2e2e2e;
+            --popup-btn2-text: #e5e7eb;
+            --stat-value: var(--asu-gold);
+            --accent: var(--asu-gold);
+            --map-bg: #111;
+            color-scheme: dark;
+        }
+        [data-theme="light"] {
+            --dark-bg: #f4f4f5;
+            --dark-card: #ffffff;
+            --dark-hover: #f0f0f2;
+            --dark-border: #e2e2e6;
+            --text-primary: #111827;
+            --text-secondary: #4b5563;
+            --text-muted: #6b7280;
+            --panel-bg: rgba(255, 255, 255, 0.95);
+            --panel-bg-strong: rgba(255, 255, 255, 0.98);
+            --header-bg: rgba(255, 255, 255, 0.95);
+            --popup-bg: #ffffff;
+            --popup-text: #4b5563;
+            --popup-btn2-bg: #e5e7eb;
+            --popup-btn2-text: #374151;
+            --stat-value: var(--asu-maroon);
+            --accent: var(--asu-maroon);
+            --map-bg: #f2f2f2;
+            color-scheme: light;
         }
 
         * {
@@ -49,7 +81,7 @@
             left: 0;
             right: 0;
             height: 64px;
-            background: rgba(10, 10, 10, 0.95);
+            background: var(--header-bg);
             backdrop-filter: blur(20px);
             border-bottom: 1px solid var(--dark-border);
             display: flex;
@@ -84,7 +116,7 @@
         }
 
         .logo-text span {
-            color: var(--asu-gold);
+            color: var(--accent);
         }
 
         .search-container {
@@ -191,6 +223,7 @@
         }
 
         .header-btn {
+            text-decoration: none;
             display: flex;
             align-items: center;
             gap: 8px;
@@ -254,7 +287,7 @@
             justify-content: center;
             font-weight: 600;
             font-size: 14px;
-            color: var(--dark-bg);
+            color: var(--on-gold);
             cursor: pointer;
         }
 
@@ -296,7 +329,7 @@
         }
 
         .sidebar-tab.active {
-            color: var(--asu-gold);
+            color: var(--accent);
             border-bottom-color: var(--asu-gold);
         }
 
@@ -375,7 +408,7 @@
 
         .section-link {
             font-size: 12px;
-            color: var(--asu-gold);
+            color: var(--accent);
             cursor: pointer;
         }
 
@@ -447,7 +480,7 @@
         .card-code {
             font-family: 'Space Mono', monospace;
             font-size: 10px;
-            color: var(--asu-gold);
+            color: var(--accent);
             background: rgba(255, 198, 39, 0.1);
             padding: 2px 6px;
             border-radius: 4px;
@@ -526,7 +559,7 @@
 
         .card-btn.primary {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         .card-btn.primary:hover {
@@ -594,7 +627,7 @@
             background: rgba(255, 198, 39, 0.1);
             border-radius: 4px;
             font-size: 10px;
-            color: var(--asu-gold);
+            color: var(--accent);
         }
 
         /* Map Container */
@@ -612,7 +645,7 @@
         /* Map Overlays */
         .map-overlay {
             position: absolute;
-            z-index: 10;
+            z-index: 1000; /* above Leaflet's panes (400-700) */
         }
 
         .map-stats {
@@ -623,7 +656,7 @@
         }
 
         .stat-card {
-            background: rgba(20, 20, 20, 0.95);
+            background: var(--panel-bg);
             backdrop-filter: blur(10px);
             border: 1px solid var(--dark-border);
             border-radius: 12px;
@@ -642,7 +675,7 @@
             font-size: 24px;
             font-weight: 700;
             font-family: 'Space Mono', monospace;
-            color: var(--asu-gold);
+            color: var(--stat-value);
         }
 
         .stat-label {
@@ -661,10 +694,11 @@
             gap: 8px;
         }
 
+        a.map-control-btn { text-decoration: none; }
         .map-control-btn {
             width: 40px;
             height: 40px;
-            background: rgba(20, 20, 20, 0.95);
+            background: var(--panel-bg);
             backdrop-filter: blur(10px);
             border: 1px solid var(--dark-border);
             border-radius: 10px;
@@ -683,14 +717,14 @@
 
         .map-control-btn.active {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border-color: var(--asu-gold);
         }
 
         .map-legend {
             bottom: 30px;
             left: 20px;
-            background: rgba(20, 20, 20, 0.95);
+            background: var(--panel-bg);
             backdrop-filter: blur(10px);
             border: 1px solid var(--dark-border);
             border-radius: 12px;
@@ -744,7 +778,7 @@
             top: 20px;
             right: 70px;
             display: flex;
-            background: rgba(20, 20, 20, 0.95);
+            background: var(--panel-bg);
             border: 1px solid var(--dark-border);
             border-radius: 10px;
             overflow: hidden;
@@ -775,7 +809,7 @@
             top: 100px;
             left: 20px;
             width: 340px;
-            background: rgba(20, 20, 20, 0.98);
+            background: var(--panel-bg-strong);
             backdrop-filter: blur(10px);
             border: 1px solid var(--dark-border);
             border-radius: 16px;
@@ -837,7 +871,7 @@
         .direction-stat-value {
             font-size: 22px;
             font-weight: 700;
-            color: var(--asu-gold);
+            color: var(--accent);
         }
 
         .direction-stat-label {
@@ -861,7 +895,7 @@
             width: 24px;
             height: 24px;
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border-radius: 50%;
             display: flex;
             align-items: center;
@@ -882,7 +916,7 @@
             bottom: 30px;
             right: 20px;
             width: 320px;
-            background: rgba(20, 20, 20, 0.98);
+            background: var(--panel-bg-strong);
             backdrop-filter: blur(10px);
             border: 1px solid var(--dark-border);
             border-radius: 16px;
@@ -990,7 +1024,7 @@
 
         .activity-action:hover {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         /* Toast */
@@ -1204,7 +1238,7 @@
 
         .modal-btn.primary {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         .modal-btn.primary:hover {
@@ -1299,7 +1333,7 @@
 
         .api-notice .btn {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border: none;
             padding: 12px 24px;
             border-radius: 8px;
@@ -1309,10 +1343,22 @@
         }
 
         /* Info Window */
-        .gm-style-iw {
-            padding: 0 !important;
+        .maplibregl-popup-content {
+            padding: 0;
+            border-radius: 10px;
+            background: var(--popup-bg);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
         }
-
+        .maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--popup-bg); }
+        .maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--popup-bg); }
+        .maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--popup-bg); }
+        .maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--popup-bg); }
+        .maplibregl-popup-close-button { color: var(--popup-text); font-size: 18px; padding: 2px 8px; }
+        #map { background: var(--map-bg); }
+        .user-dot {
+            width: 18px; height: 18px; border-radius: 50%; background: var(--asu-gold);
+            border: 3px solid #fff; box-shadow: 0 0 0 10px rgba(255, 198, 39, 0.2), 0 2px 6px rgba(0, 0, 0, 0.4);
+        }
         .info-window {
             padding: 16px;
             max-width: 280px;
@@ -1329,14 +1375,14 @@
         .info-window .code {
             font-family: 'Space Mono', monospace;
             font-size: 11px;
-            color: #666;
+            color: var(--popup-text);
             margin-bottom: 8px;
         }
 
         .info-window p {
             font-size: 13px;
-            color: #666;
-            margin-bottom: 12px;
+            color: var(--popup-text);
+            margin-bottom: 8px;
         }
 
         .info-window .status {
@@ -1369,9 +1415,11 @@
         }
 
         .info-window .btn.secondary {
-            background: #e5e7eb;
-            color: #374151;
+            background: var(--popup-btn2-bg);
+            color: var(--popup-btn2-text);
         }
+        [data-theme="dark"] .info-window h3 { color: var(--asu-gold); }
+        [data-theme="light"] .card-code { background: rgba(140, 29, 64, 0.1); }
 
         /* Responsive */
         @media (max-width: 1024px) {
@@ -1410,7 +1458,71 @@
                 font-size: 18px;
             }
         }
+        /* Live-data additions */
+        .asu-pin-bubble {
+            cursor: pointer;
+            display: flex; align-items: center; justify-content: center; border-radius: 50%;
+            border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+        }
+        .map-legend { max-height: calc(100% - 140px); overflow-y: auto; }
+        .legend-group {
+            font-size: 10px; font-weight: 600; color: var(--text-muted); text-transform: uppercase;
+            letter-spacing: 0.5px; margin: 10px 0 4px;
+        }
+        .legend-group:first-child { margin-top: 0; }
+        .legend-count { margin-left: auto; padding-left: 10px; font-size: 11px; color: var(--text-muted); }
+        .empty-state { text-align: center; color: var(--text-muted); padding: 24px 12px; font-size: 13px; }
+        .source-note { font-size: 11px; color: var(--text-muted); padding: 8px 4px 20px; text-align: center; }
+        .source-note a { color: var(--accent); }
+        .route-swatch { width: 14px; height: 40px; border-radius: 4px; flex: none; }
+        .modal-text { font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
+        .search-empty { padding: 16px; text-align: center; color: var(--text-muted); font-size: 13px; }
+        .info-window a.btn { text-decoration: none; margin-top: 6px; }
+        .card-actions a.card-btn { text-align: center; text-decoration: none; display: block; }
+        .campus-picker {
+            display: flex; align-items: center; gap: 6px; margin-left: 24px; padding: 0 10px;
+            height: 40px; border-radius: 10px; background: var(--dark-card); border: 1px solid var(--dark-border);
+            cursor: pointer; flex: none;
+        }
+        .campus-picker:hover, .campus-picker:focus-within { border-color: var(--asu-gold); }
+        .campus-picker select {
+            appearance: none; -webkit-appearance: none; background: transparent; border: none; outline: none;
+            color: var(--text-primary); font: 600 14px 'Outfit', sans-serif; cursor: pointer; max-width: 240px;
+            padding-right: 18px;
+            background-image: linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%), linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%);
+            background-position: right 6px center, right 1px center; background-size: 5px 5px; background-repeat: no-repeat;
+        }
+        .campus-picker select option, .campus-picker select optgroup { background: var(--dark-card); color: var(--text-primary); }
+        button.legend-item { width: 100%; background: transparent; border: none; font-family: inherit; text-align: left; }
+        .sidebar-tab:focus-visible, .legend-item:focus-visible { outline: 2px solid var(--asu-gold); outline-offset: -2px; }
+        /* Four stat cards need ~516px; wrap them before they reach the map-type buttons. */
+        @media (max-width: 1280px) {
+            .map-stats { flex-wrap: wrap; width: 280px; }
+            .stat-card { min-width: 80px; padding: 10px 12px; }
+        }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+        .location-card:focus-visible, .search-result-item:focus-visible, .card-btn:focus-visible { outline: 2px solid var(--asu-gold); outline-offset: 2px; }
+        .card-actions { display: flex; gap: 8px; }
+        .card-actions .card-btn { flex: 1; text-align: center; cursor: pointer; }
+        /* Phone header: logo icon, a picker that shrinks to fit, and the theme button. */
+        @media (max-width: 768px) {
+            .header { padding: 0 12px; gap: 8px; }
+            .logo { flex: none; }
+            .logo-text, .live-badge { display: none; }
+            .campus-picker { margin-left: 0; flex: 1 1 0; min-width: 0; }
+            .campus-picker select { width: 100%; max-width: none; min-width: 0; text-overflow: ellipsis; }
+            .header-actions { gap: 8px; flex: none; }
+        }
+        .view-toggle { font-weight: 700; font-size: 12px; }
+        .theme-btn { font-size: 16px; padding: 8px 12px; }
     </style>
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+    <script>
+        // Apply the saved theme (or the system preference) before first paint.
+        document.documentElement.dataset.theme =
+            localStorage.getItem('asu-map-theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    </script>
 </head>
 <body>
     <div class="toast-container" id="toastContainer"></div>
@@ -1421,28 +1533,26 @@
             <div class="logo-icon">ASU</div>
             <div class="logo-text">Campus<span>Map</span></div>
         </div>
-
+        <label class="campus-picker" title="Choose an ASU campus or location">
+            <span class="campus-picker-icon">📍</span>
+            <select id="campusSelect" aria-label="Campus">
+                <option value="tempe">Tempe</option>
+            </select>
+        </label>
         <div class="search-container">
             <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8"></circle>
                 <path d="m21 21-4.35-4.35"></path>
             </svg>
-            <input type="text" class="search-input" id="searchInput" placeholder="Search buildings, rooms, events..." autocomplete="off">
+            <input type="text" class="search-input" id="searchInput" placeholder="Search buildings, codes, events..." autocomplete="off">
             <div class="search-results" id="searchResults"></div>
         </div>
-
         <div class="header-actions">
-            <div class="live-badge">
+            <div class="live-badge" title="Data loads live from ASU's public services">
                 <span class="live-dot"></span>
-                <span id="activeStudents">3,247 Active</span>
+                <span>Live ASU data</span>
             </div>
-            <button class="header-btn" onclick="openCreateMeetup()">
-                <span>➕</span> Create Meetup
-            </button>
-            <button class="header-btn primary" onclick="openStudyBuddy()">
-                <span>🎓</span> Study Buddy
-            </button>
-            <div class="user-avatar">RD</div>
+            <button class="header-btn theme-btn" id="themeBtn" onclick="toggleTheme()" title="Switch light/dark mode">🌙</button>
         </div>
     </header>
 
@@ -1450,29 +1560,13 @@
     <div class="main-container">
         <!-- Sidebar -->
         <aside class="sidebar" id="sidebar">
-            <div class="sidebar-tabs">
-                <div class="sidebar-tab active" data-tab="explore">Explore</div>
-                <div class="sidebar-tab" data-tab="events">Events</div>
-                <div class="sidebar-tab" data-tab="meetups">Meetups</div>
-                <div class="sidebar-tab" data-tab="saved">Saved</div>
+            <div class="sidebar-tabs" role="tablist" aria-label="Sidebar sections">
+                <div class="sidebar-tab active" role="tab" tabindex="0" aria-selected="true" data-tab="explore">Explore</div>
+                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="events">Events</div>
+                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="dining">Dining</div>
+                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="shuttles">Shuttles</div>
             </div>
-
-            <div class="sidebar-filters">
-                <div class="filter-chips">
-                    <div class="filter-chip active" data-filter="all">All</div>
-                    <div class="filter-chip" data-filter="library">📚 Libraries</div>
-                    <div class="filter-chip" data-filter="building">🏛️ Buildings</div>
-                    <div class="filter-chip" data-filter="food">🍕 Food</div>
-                    <div class="filter-chip" data-filter="room">🚪 Rooms</div>
-                    <div class="filter-chip" data-filter="event">🎉 Events</div>
-                    <div class="filter-chip" data-filter="restroom">🚻 Restrooms</div>
-                    <div class="filter-chip" data-filter="parking">🅿️ Parking</div>
-                </div>
-            </div>
-
-            <div class="sidebar-content" id="sidebarContent">
-                <!-- Content populated by JavaScript -->
-            </div>
+            <div class="sidebar-content" id="sidebarContent"></div>
         </aside>
 
         <!-- Map -->
@@ -1481,61 +1575,46 @@
 
             <!-- Map Type Switcher -->
             <div class="map-overlay map-type-switcher">
-                <button class="map-type-btn active" onclick="setMapType('roadmap')">Map</button>
-                <button class="map-type-btn" onclick="setMapType('satellite')">Satellite</button>
-                <button class="map-type-btn" onclick="setMapType('hybrid')">Hybrid</button>
+                <button class="map-type-btn active" onclick="setMapType('roadmap', this)">Map</button>
+                <button class="map-type-btn" onclick="setMapType('satellite', this)">Satellite</button>
+                <button class="map-type-btn" onclick="setMapType('hybrid', this)">Hybrid</button>
             </div>
 
             <!-- Map Controls -->
             <div class="map-overlay map-controls">
-                <button class="map-control-btn active" title="My Location" onclick="centerOnUser()">
+                <button class="map-control-btn active" title="My location" onclick="centerOnUser()">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="3"></circle>
                         <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
                     </svg>
                 </button>
-                <button class="map-control-btn" title="Traffic" onclick="toggleTraffic()">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="6" y="3" width="12" height="18" rx="2"></rect>
-                        <circle cx="12" cy="8" r="2"></circle>
-                        <circle cx="12" cy="16" r="2"></circle>
-                    </svg>
-                </button>
-                <button class="map-control-btn" title="Heatmap" onclick="toggleHeatmap()">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="12" cy="12" r="10"></circle>
-                        <circle cx="12" cy="12" r="6"></circle>
-                        <circle cx="12" cy="12" r="2"></circle>
-                    </svg>
-                </button>
-                <button class="map-control-btn" title="3D" onclick="toggle3D()">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
-                        <path d="M2 17l10 5 10-5M2 12l10 5 10-5"></path>
-                    </svg>
-                </button>
+                <button class="map-control-btn view-toggle" id="viewBtn" title="Switch between 3D and 2D" onclick="toggleView()">2D</button>
             </div>
 
             <!-- Stats -->
             <div class="map-overlay map-stats">
                 <div class="stat-card">
-                    <div class="stat-value" id="statRooms">18</div>
-                    <div class="stat-label">Rooms Free</div>
+                    <div class="stat-value" id="statBuildings">–</div>
+                    <div class="stat-label">Buildings</div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-value" id="statEvents">7</div>
-                    <div class="stat-label">Live Events</div>
+                    <div class="stat-value" id="statEvents">–</div>
+                    <div class="stat-label">Events this week</div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-value" id="statMeetups">12</div>
-                    <div class="stat-label">Meetups</div>
+                    <div class="stat-value" id="statDining">–</div>
+                    <div class="stat-label">Dining halls open</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="statBuses">–</div>
+                    <div class="stat-label">Shuttles live</div>
                 </div>
             </div>
 
             <!-- Directions Panel -->
             <div class="map-overlay directions-panel" id="directionsPanel">
                 <div class="directions-header">
-                    <h3>📍 Directions</h3>
+                    <h3>🚶 Walking directions</h3>
                     <button class="directions-close" onclick="closeDirections()">✕</button>
                 </div>
                 <div class="directions-body">
@@ -1553,132 +1632,20 @@
                 </div>
             </div>
 
-            <!-- Legend -->
+            <!-- Legend: click a category to show or hide it -->
             <div class="map-overlay map-legend">
-                <div class="legend-title">Map Legend</div>
-                <div class="legend-items">
-                    <div class="legend-item" onclick="toggleCategory('library')">
-                        <div class="legend-dot" style="background: #3b82f6;"></div>
-                        <span>Libraries</span>
-                    </div>
-                    <div class="legend-item" onclick="toggleCategory('building')">
-                        <div class="legend-dot" style="background: #6b7280;"></div>
-                        <span>Buildings</span>
-                    </div>
-                    <div class="legend-item" onclick="toggleCategory('food')">
-                        <div class="legend-dot" style="background: #06b6d4;"></div>
-                        <span>Food & Dining</span>
-                    </div>
-                    <div class="legend-item" onclick="toggleCategory('event')">
-                        <div class="legend-dot" style="background: #8C1D40;"></div>
-                        <span>Events</span>
-                    </div>
-                    <div class="legend-item" onclick="toggleCategory('meetup')">
-                        <div class="legend-dot" style="background: #a855f7;"></div>
-                        <span>Meetups</span>
-                    </div>
-                    <div class="legend-item" onclick="toggleCategory('room')">
-                        <div class="legend-dot" style="background: #22c55e;"></div>
-                        <span>Study Rooms</span>
-                    </div>
-                    <div class="legend-item" onclick="toggleCategory('restroom')">
-                        <div class="legend-dot" style="background: #f59e0b;"></div>
-                        <span>Restrooms</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Activity Panel -->
-            <div class="map-overlay activity-panel">
-                <div class="activity-header">
-                    <div class="activity-title">
-                        <span class="live-dot"></span>
-                        Campus Activity
-                    </div>
-                    <div class="activity-tabs">
-                        <button class="activity-tab active">All</button>
-                        <button class="activity-tab">Nearby</button>
-                    </div>
-                </div>
-                <div class="activity-list" id="activityList"></div>
+                <div class="legend-title">Map Layers</div>
+                <div class="legend-items" id="legendItems"></div>
             </div>
         </div>
     </div>
 
-    <!-- Modals -->
+    <!-- Details -->
     <div class="modal-overlay" id="detailModal">
         <div class="modal" id="detailModalContent"></div>
     </div>
 
-    <div class="modal-overlay" id="createMeetupModal">
-        <div class="modal">
-            <div class="modal-header" style="background: linear-gradient(135deg, #a855f7, #7c3aed);">
-                <button class="modal-close" onclick="closeCreateMeetup()">✕</button>
-                <div class="modal-type">New Meetup</div>
-                <div class="modal-title">Create Student Meetup</div>
-                <div class="modal-subtitle">Bring students together on campus</div>
-            </div>
-            <div class="modal-body">
-                <form onsubmit="submitMeetup(event)">
-                    <div class="form-group">
-                        <label class="form-label">Meetup Title</label>
-                        <input type="text" class="form-input" placeholder="e.g., Coffee & Code, Study Session" required>
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label class="form-label">Date</label>
-                            <input type="date" class="form-input" required>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Time</label>
-                            <input type="time" class="form-input" required>
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Location</label>
-                        <select class="form-select" required>
-                            <option value="">Select location...</option>
-                            <option value="hayden">Hayden Library</option>
-                            <option value="noble">Noble Library</option>
-                            <option value="mu">Memorial Union</option>
-                            <option value="coor">Coor Hall</option>
-                            <option value="sdfc">Sun Devil Fitness</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Topics (comma separated)</label>
-                        <input type="text" class="form-input" placeholder="e.g., JavaScript, Physics, Networking">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Description</label>
-                        <textarea class="form-textarea" placeholder="What's this meetup about?"></textarea>
-                    </div>
-                    <div class="modal-actions">
-                        <button type="submit" class="modal-btn primary">Create Meetup</button>
-                        <button type="button" class="modal-btn secondary" onclick="closeCreateMeetup()">Cancel</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-
-    <div class="modal-overlay" id="studyBuddyModal">
-        <div class="modal">
-            <div class="modal-header" style="background: linear-gradient(135deg, #FFC627, #f59e0b);">
-                <button class="modal-close" onclick="closeStudyBuddy()" style="color: #000;">✕</button>
-                <div class="modal-type" style="color: #000;">Study Buddy</div>
-                <div class="modal-title" style="color: #000;">Find Study Partners</div>
-                <div class="modal-subtitle" style="color: rgba(0,0,0,0.7);">Students studying similar subjects nearby</div>
-            </div>
-            <div class="modal-body">
-                <div class="modal-section">
-                    <div class="modal-section-title">Suggested Matches</div>
-                    <div id="studyBuddyList"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <script src="app.js"></script>
+    <script src="/js/layers.js"></script>
+    <script src="/js/app.js"></script>
 </body>
 </html>
