@@ -12,6 +12,7 @@
             --asu-gold: #FFC627;
             --asu-gold-light: #FFD54F;
             --dark-bg: #0a0a0a;
+            --on-gold: #0a0a0a; /* text on gold buttons stays dark in both themes */
             --dark-card: #141414;
             --dark-hover: #1f1f1f;
             --dark-border: #2a2a2a;
@@ -288,7 +289,7 @@
             justify-content: center;
             font-weight: 600;
             font-size: 14px;
-            color: var(--dark-bg);
+            color: var(--on-gold);
             cursor: pointer;
         }
 
@@ -577,7 +578,7 @@
 
         .card-btn.primary {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         .card-btn.primary:hover {
@@ -735,7 +736,7 @@
 
         .map-control-btn.active {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border-color: var(--asu-gold);
         }
 
@@ -928,7 +929,7 @@
             width: 24px;
             height: 24px;
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border-radius: 50%;
             display: flex;
             align-items: center;
@@ -1057,7 +1058,7 @@
 
         .activity-action:hover {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         /* Toast */
@@ -1271,7 +1272,7 @@
 
         .modal-btn.primary {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         .modal-btn.primary:hover {
@@ -1366,7 +1367,7 @@
 
         .api-notice .btn {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border: none;
             padding: 12px 24px;
             border-radius: 8px;
@@ -1614,6 +1615,11 @@
             *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
         }
         .theme-btn { font-size: 16px; padding: 8px 12px; }
+        /* Four stat cards need ~516px; wrap them before they reach the map-type buttons. */
+        @media (min-width: 769px) and (max-width: 1280px) {
+            .map-stats { flex-wrap: wrap; width: 280px; }
+            .stat-card { min-width: 80px; padding: 10px 12px; }
+        }
     </style>
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
     <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>

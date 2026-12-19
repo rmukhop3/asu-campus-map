@@ -637,6 +637,10 @@ function eventWhen(e) {
 
 function buildShuttleItems(layer) {
     const { cfg } = layer;
+    // Pins are rebuilt on every refresh; remember which one had focus or opened the popup, by label.
+    const labelOf = (el) => (el && [...layer.markers, ...busMarkers].some((m) => m.getElement() === el) ? el.dataset.label : null);
+    const focusLabel = labelOf(document.activeElement);
+    const openerLabel = labelOf(popupOpener);
     clearPins(layer);
     busMarkers.forEach((m) => m.remove());
     busMarkers = [];
@@ -670,6 +674,10 @@ function buildShuttleItems(layer) {
         if (layer.visible) showMarker(marker);
         busMarkers.push(marker);
     }
+    const byLabel = (label) => label && [...layer.markers, ...busMarkers].map((m) => m.getElement()).find((el) => el.dataset.label === label);
+    const newOpener = byLabel(openerLabel);
+    if (newOpener) popupOpener = newOpener;
+    byLabel(focusLabel)?.focus();
 }
 
 function arrivalLines(stop, routes) {
@@ -682,7 +690,9 @@ function arrivalLines(stop, routes) {
 
 async function refreshShuttles() {
     const layer = layers.shuttle;
-    if (!layer.visible || layer.status !== 'ready') return;
+    if (!layer.visible) return;
+    if (layer.status === 'error') return loadCategory('shuttle'); // retry after a failed load; in-flight loads are skipped there
+    if (layer.status !== 'ready') return;
     try {
         shuttles = await getJson(layer.cfg.source.url);
         buildShuttleItems(layer);
@@ -1459,7 +1469,12 @@ async function getDirections(cat, key) {
         panel.classList.add('active');
         // Fit the route into the part of the map the panel, legend and stats don't cover.
         map.fitBounds(bounds, { padding: clearPadding(), maxZoom: 18, animate: !reducedMotion.matches });
-        if (!wasOpen) document.getElementById('directionsTitle').focus();
+        // On a narrow map the panel would cover the legend, so collapse the legend while directions are open.
+        const legend = document.querySelector('.map-legend');
+        if (map.getContainer().clientWidth < 640 && !legend.classList.contains('collapsed')) toggleLegend();
+        // Don't pull focus out of a Details dialog that opened while the route was loading.
+        const modalOpen = document.getElementById('detailModal').classList.contains('active');
+        if (!wasOpen && !modalOpen) document.getElementById('directionsTitle').focus();
         lastRouteMode = directionsMode;
         showToast('success', 'Route found', `${mode.verb} to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
     } catch {
