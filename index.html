@@ -12,6 +12,7 @@
             --asu-gold: #FFC627;
             --asu-gold-light: #FFD54F;
             --dark-bg: #0a0a0a;
+            --on-gold: #0a0a0a; /* text on gold buttons stays dark in both themes */
             --dark-card: #141414;
             --dark-hover: #1f1f1f;
             --dark-border: #2a2a2a;
@@ -286,7 +287,7 @@
             justify-content: center;
             font-weight: 600;
             font-size: 14px;
-            color: var(--dark-bg);
+            color: var(--on-gold);
             cursor: pointer;
         }
 
@@ -558,7 +559,7 @@
 
         .card-btn.primary {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         .card-btn.primary:hover {
@@ -716,7 +717,7 @@
 
         .map-control-btn.active {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border-color: var(--asu-gold);
         }
 
@@ -894,7 +895,7 @@
             width: 24px;
             height: 24px;
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border-radius: 50%;
             display: flex;
             align-items: center;
@@ -1023,7 +1024,7 @@
 
         .activity-action:hover {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         /* Toast */
@@ -1237,7 +1238,7 @@
 
         .modal-btn.primary {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
         }
 
         .modal-btn.primary:hover {
@@ -1332,7 +1333,7 @@
 
         .api-notice .btn {
             background: var(--asu-gold);
-            color: var(--dark-bg);
+            color: var(--on-gold);
             border: none;
             padding: 12px 24px;
             border-radius: 8px;
@@ -1492,6 +1493,13 @@
             background-position: right 6px center, right 1px center; background-size: 5px 5px; background-repeat: no-repeat;
         }
         .campus-picker select option, .campus-picker select optgroup { background: var(--dark-card); color: var(--text-primary); }
+        button.legend-item { width: 100%; background: transparent; border: none; font-family: inherit; text-align: left; }
+        .sidebar-tab:focus-visible, .legend-item:focus-visible { outline: 2px solid var(--asu-gold); outline-offset: -2px; }
+        /* Four stat cards need ~516px; wrap them before they reach the map-type buttons. */
+        @media (max-width: 1280px) {
+            .map-stats { flex-wrap: wrap; width: 280px; }
+            .stat-card { min-width: 80px; padding: 10px 12px; }
+        }
         .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
         .location-card:focus-visible, .search-result-item:focus-visible, .card-btn:focus-visible { outline: 2px solid var(--asu-gold); outline-offset: 2px; }
         .card-actions { display: flex; gap: 8px; }
@@ -1552,11 +1560,11 @@
     <div class="main-container">
         <!-- Sidebar -->
         <aside class="sidebar" id="sidebar">
-            <div class="sidebar-tabs">
-                <div class="sidebar-tab active" data-tab="explore">Explore</div>
-                <div class="sidebar-tab" data-tab="events">Events</div>
-                <div class="sidebar-tab" data-tab="dining">Dining</div>
-                <div class="sidebar-tab" data-tab="shuttles">Shuttles</div>
+            <div class="sidebar-tabs" role="tablist" aria-label="Sidebar sections">
+                <div class="sidebar-tab active" role="tab" tabindex="0" aria-selected="true" data-tab="explore">Explore</div>
+                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="events">Events</div>
+                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="dining">Dining</div>
+                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="shuttles">Shuttles</div>
             </div>
             <div class="sidebar-content" id="sidebarContent"></div>
         </aside>

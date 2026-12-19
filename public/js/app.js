@@ -32,6 +32,7 @@ let view = prefs.view; // '3d' | '2d'
 let mapType = 'roadmap'; // 'roadmap' | 'satellite' | 'hybrid'
 const TEMPE_CENTER = { lat: 33.4185, lng: -111.934 };
 let userPosition = TEMPE_CENTER;
+let userLocated = false; // true once the browser shares a real location
 let campuses = [FALLBACK_CAMPUS];
 let campus = FALLBACK_CAMPUS; // selected campus from /api/campuses
 let campusArea = null; // { bbox: [w, s, e, n], center, buildings: GeoJSON features }
@@ -146,6 +147,7 @@ function initMap() {
         navigator.geolocation.getCurrentPosition(
             (pos) => {
                 userPosition = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+                userLocated = true;
                 addUserMarker();
             },
             () => addUserMarker(),
@@ -625,7 +627,9 @@ function arrivalLines(stop, routes) {
 
 async function refreshShuttles() {
     const layer = layers.shuttle;
-    if (!layer.visible || layer.status !== 'ready') return;
+    if (!layer.visible) return;
+    if (layer.status === 'error') return loadCategory('shuttle'); // retry after a failed load; skips in-flight loads itself
+    if (layer.status !== 'ready') return;
     try {
         shuttles = await getJson(layer.cfg.source.url);
         buildShuttleItems(layer);
@@ -654,7 +658,7 @@ async function loadDining() {
 setInterval(() => loadDining(), 10 * 60_000);
 setInterval(() => {
     const layer = layers.event;
-    if (!layer?.visible || layer.status !== 'ready') return;
+    if (!layer?.visible || !['ready', 'error'].includes(layer.status)) return; // errored layers retry too
     layer.status = 'idle';
     loadCategory('event');
 }, 15 * 60_000);
@@ -825,6 +829,8 @@ function focusItem(cat, key) {
 
 // ========== LEGEND (layer toggles) ==========
 function renderLegend() {
+    // Re-rendering replaces the buttons; keep keyboard focus on the same toggle (also after async loads).
+    const focusedToggle = document.activeElement?.closest?.('#legendItems button')?.getAttribute('onclick');
     const groups = {};
     for (const { cfg } of Object.values(layers)) (groups[cfg.group] ||= []).push(cfg);
     document.getElementById('legendItems').innerHTML = Object.entries(groups)
@@ -835,14 +841,15 @@ function renderLegend() {
                     .map((cfg) => {
                         const layer = layers[cfg.id];
                         const state = layer.status === 'loading' ? '…' : layer.status === 'error' ? '⚠' : layer.status === 'ready' ? layer.items.length : '';
-                        return `<div class="legend-item ${layer.visible ? '' : 'disabled'}" onclick="toggleCategory('${cfg.id}')" title="${esc(layer.error || '')}">
-                            <div class="legend-dot" style="background:${cfg.color}"></div>
+                        return `<button type="button" class="legend-item ${layer.visible ? '' : 'disabled'}" aria-pressed="${layer.visible}" onclick="toggleCategory('${cfg.id}')" title="${esc(layer.error || '')}">
+                            <span class="legend-dot" style="background:${cfg.color}"></span>
                             <span>${esc(cfg.label)}</span><span class="legend-count">${state}</span>
-                        </div>`;
+                        </button>`;
                     })
                     .join(''),
         )
         .join('');
+    if (focusedToggle) document.querySelector(`#legendItems [onclick="${focusedToggle}"]`)?.focus();
 }
 
 // ========== SIDEBAR ==========
@@ -851,16 +858,24 @@ function activeTab() {
 }
 
 function initTabs() {
-    document.querySelectorAll('.sidebar-tab').forEach((tab) =>
+    document.querySelectorAll('.sidebar-tab').forEach((tab) => {
+        tab.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                tab.click();
+            }
+        });
         tab.addEventListener('click', () => {
-            document.querySelectorAll('.sidebar-tab').forEach((t) => t.classList.remove('active'));
-            tab.classList.add('active');
+            document.querySelectorAll('.sidebar-tab').forEach((t) => {
+                t.classList.toggle('active', t === tab);
+                t.setAttribute('aria-selected', String(t === tab));
+            });
             if (tab.dataset.tab === 'dining') refreshDiningIfStale();
             const needs = { events: 'event', shuttles: 'shuttle', dining: 'dining' }[tab.dataset.tab];
             if (needs && !layers[needs].visible) toggleCategory(needs);
             renderSidebar();
-        }),
-    );
+        });
+    });
 }
 
 const expanded = new Set();
@@ -1100,12 +1115,17 @@ function describeStep(step) {
     }
 }
 
+/** Where routes start: the user's real location, or else the center of the selected campus (never a stale Tempe default). */
+function routeStart() {
+    return userLocated ? userPosition : campusArea?.center || TEMPE_CENTER;
+}
 async function getDirections(cat, key) {
     const dest = findItem(cat, key);
     if (!dest || !Number.isFinite(dest.lat)) return;
     popup.remove();
     const seq = ++directionsSeq;
-    const url = `${ROUTING_URL}/${userPosition.lng},${userPosition.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
+    const start = routeStart();
+    const url = `${ROUTING_URL}/${start.lng},${start.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
     try {
         const data = await getJson(url);
         if (seq !== directionsSeq) return; // the campus changed or a newer request replaced this one
@@ -1121,7 +1141,7 @@ async function getDirections(cat, key) {
             .map((s, i) => `<div class="direction-step"><div class="step-num">${i + 1}</div><div class="step-text">${esc(describeStep(s))}</div></div>`)
             .join('');
         document.getElementById('directionsPanel').classList.add('active');
-        showToast('success', 'Route found', `Walking to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
+        showToast('success', 'Route found', `Walking from ${userLocated ? 'your location' : `the center of ${esc(campus.label)}`} to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
     } catch {
         if (seq !== directionsSeq) return;
         showToast('warning', 'No route', 'Could not calculate a walking route');

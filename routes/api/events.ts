@@ -30,6 +30,8 @@ const FIELDS = [
 
 type Occurrence = { value: string; end_value?: string; timezone?: string };
 
+// Events with no end time count as running for this long (the browser applies the same rule).
+const NO_END_MS = 2 * 3600_000;
 function query(terms: string[], startSec: number, endSec: number): URLSearchParams {
   const params = new URLSearchParams({
     'filter[status]': '1',
@@ -40,7 +42,7 @@ function query(terms: string[], startSec: number, endSec: number): URLSearchPara
     'filter[win][group][conjunction]': 'OR',
     'filter[start][condition][path]': 'field_event_date.value',
     'filter[start][condition][operator]': '>=',
-    'filter[start][condition][value]': String(startSec),
+    'filter[start][condition][value]': String(startSec - NO_END_MS / 1000), // reaches back so no-end events still running are fetched
     'filter[start][condition][memberOf]': 'win',
     'filter[ongoing][condition][path]': 'field_event_date.end_value',
     'filter[ongoing][condition][operator]': '>=',
@@ -64,7 +66,7 @@ function nextOccurrence(dates: Occurrence[], startMs: number, endMs: number): Oc
   const sorted = [...(dates || [])].sort((a, b) => a.value.localeCompare(b.value));
   for (const occ of sorted) {
     const start = Date.parse(occ.value);
-    const end = Date.parse(occ.end_value || occ.value);
+    const end = occ.end_value ? Date.parse(occ.end_value) : start + NO_END_MS;
     if (end >= startMs && start < endMs) return occ;
   }
   return null;
