@@ -50,7 +50,7 @@ const CATEGORIES = [
         source: { type: 'api', url: '/api/events' },
     },
     {
-        id: 'parking', label: 'Parking', icon: '🅿️', color: '#64748b', group: 'Getting around',
+        id: 'parking', label: 'Parking', icon: '🅿️', color: '#64748b', group: 'Getting around', dense: true,
         source: { type: 'arcgis', url: `${WEB_LAYERS}/112` },
         toItem: (p) => ({ name: p.Name, subtitle: p.Type, description: p.Description }),
     },
@@ -59,12 +59,26 @@ const CATEGORIES = [
         source: { type: 'api', url: '/api/shuttles' },
     },
     {
+        // Cycleways and bike-designated paths from the OpenStreetMap map tiles (drawn as lines).
+        id: 'bikepath', label: 'Bike paths', icon: '🚲', color: '#22c55e', group: 'Getting around',
+        source: { type: 'tiles' },
+    },
+    {
+        id: 'bikeparking', label: 'Bike parking', icon: '🅱️', color: '#16a34a', group: 'Getting around', dense: true,
+        source: { type: 'arcgis', url: `${WEB_LAYERS}/82` },
+        toItem: (p) => ({ name: p.Name || 'Bike parking', subtitle: p.Type, description: p.Description }),
+    },
+    {
+        id: 'bikerepair', label: 'Bike repair', icon: '🔧', color: '#65a30d', group: 'Getting around',
+        source: { type: 'arcgis', url: `${WEB_LAYERS}/83` },
+    },
+    {
         id: 'lightrail', label: 'Light rail', icon: '🚊', color: '#0ea5e9', group: 'Getting around',
         source: { type: 'arcgis', url: `${WEB_LAYERS}/120` },
         toItem: (p) => ({ name: p.Name, subtitle: 'Valley Metro light rail station' }),
     },
     {
-        id: 'dart', label: 'DART stops', icon: '🚐', color: '#14b8a6', group: 'Getting around',
+        id: 'dart', label: 'DART stops', icon: '🚐', color: '#14b8a6', group: 'Getting around', dense: true,
         source: { type: 'arcgis', url: `${WEB_LAYERS}/118`, where: "Active='A'" },
         toItem: (p) => ({
             name: titleCase(p.BLDG_NAME) || 'DART stop',
@@ -87,7 +101,7 @@ const CATEGORIES = [
         }),
     },
     {
-        id: 'restroom', label: 'All-gender restrooms', icon: '🚻', color: '#f59e0b', group: 'Accessibility',
+        id: 'restroom', label: 'All-gender restrooms', icon: '🚻', color: '#f59e0b', group: 'Accessibility', dense: true,
         source: { type: 'arcgis', url: `${WEB_LAYERS}/85` },
     },
     {
