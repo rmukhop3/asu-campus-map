@@ -53,3 +53,7 @@ node_modules/
 .void/
 .void-wrangler.jsonc
 .cloudflare/
+
+# Playwright MCP QA output
+.playwright-mcp/
+qa/

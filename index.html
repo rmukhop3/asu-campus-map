@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ASU Interactive Campus Map - Tempe</title>
+    <title>ASU Campus Map - Tempe</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -18,7 +18,8 @@
             --dark-border: #2a2a2a;
             --text-primary: #FFFFFF;
             --text-secondary: #9ca3af;
-            --text-muted: #6b7280;
+            --text-muted: #8b929e;
+            --focus-ring: #FFC627;
             --success: #22c55e;
             --warning: #f59e0b;
             --danger: #ef4444;
@@ -46,7 +47,8 @@
             --dark-border: #e2e2e6;
             --text-primary: #111827;
             --text-secondary: #4b5563;
-            --text-muted: #6b7280;
+            --text-muted: #5f6672;
+            --focus-ring: #8C1D40;
             --panel-bg: rgba(255, 255, 255, 0.95);
             --panel-bg-strong: rgba(255, 255, 255, 0.98);
             --header-bg: rgba(255, 255, 255, 0.95);
@@ -301,12 +303,29 @@
         /* Sidebar */
         .sidebar {
             width: 380px;
+            flex: none;
             background: var(--dark-card);
             border-right: 1px solid var(--dark-border);
             display: flex;
             flex-direction: column;
             overflow: hidden;
+            transition: width 0.25s ease, visibility 0.25s;
         }
+        /* Collapsed (wider screens): the map takes the full width. visibility keeps hidden
+           content out of the tab order and away from screen readers. */
+        @media (min-width: 769px) {
+            .main-container.sidebar-collapsed .sidebar { width: 0; border-right: none; visibility: hidden; }
+        }
+        /* Edge tab on the panel's right edge, halfway down; it stays at the map's left edge when collapsed. */
+        .sidebar-edge {
+            position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 1001;
+            width: 18px; height: 56px; padding: 0; border: 1px solid var(--dark-border); border-left: none;
+            border-radius: 0 10px 10px 0; background: var(--dark-card); color: var(--text-secondary);
+            font-size: 14px; line-height: 1; cursor: pointer; box-shadow: 2px 0 8px rgba(0, 0, 0, 0.25);
+        }
+        .sidebar-edge:hover { color: var(--text-primary); background: var(--dark-hover); }
+        .sidebar-edge span { display: inline-block; transition: transform 0.25s; }
+        .main-container.sidebar-collapsed .sidebar-edge span { transform: rotate(180deg); }
 
         .sidebar-tabs {
             display: flex;
@@ -723,7 +742,7 @@
 
         .map-legend {
             bottom: 30px;
-            left: 20px;
+            left: 28px;
             background: var(--panel-bg);
             backdrop-filter: blur(10px);
             border: 1px solid var(--dark-border);
@@ -806,9 +825,13 @@
 
         /* Directions Panel */
         .directions-panel {
-            top: 100px;
-            left: 20px;
+            /* Right side, under the map controls, so it never covers the layer legend on the left. */
+            top: 190px;
+            right: 20px;
             width: 340px;
+            max-height: calc(100% - 380px); /* clear of the zoom and compass controls below */
+            min-height: 220px;
+            flex-direction: column;
             background: var(--panel-bg-strong);
             backdrop-filter: blur(10px);
             border: 1px solid var(--dark-border);
@@ -818,7 +841,7 @@
         }
 
         .directions-panel.active {
-            display: block;
+            display: flex;
         }
 
         .directions-header {
@@ -852,8 +875,19 @@
 
         .directions-body {
             padding: 16px;
-            max-height: 300px;
+            flex: 1;
+            min-height: 0;
             overflow-y: auto;
+        }
+        .directions-modes { display: flex; gap: 6px; padding: 12px 16px 0; }
+        .directions-mode {
+            flex: 1; padding: 8px; border-radius: 8px; border: 1px solid var(--dark-border);
+            background: var(--dark-hover); color: var(--text-secondary); font: 600 13px 'Outfit', sans-serif; cursor: pointer;
+        }
+        .directions-mode[aria-pressed="true"] { background: var(--asu-maroon); border-color: var(--asu-maroon); color: #fff; }
+        .directions-to { font-size: 12px; color: var(--text-secondary); padding: 10px 16px 0; }
+        @media (max-width: 768px) {
+            .directions-panel { left: 12px; right: 12px; width: auto; top: auto; bottom: 12px; max-height: 55%; }
         }
 
         .directions-stats {
@@ -1420,6 +1454,11 @@
         }
         [data-theme="dark"] .info-window h3 { color: var(--asu-gold); }
         [data-theme="light"] .card-code { background: rgba(140, 29, 64, 0.1); }
+        /* Darker badge text on light backgrounds (WCAG AA 4.5:1). */
+        [data-theme="light"] .status-badge.open { color: #166534; }
+        [data-theme="light"] .status-badge.busy { color: #92400e; }
+        [data-theme="light"] .status-badge.soon { color: #6d28d9; }
+        [data-theme="light"] .status-badge.live { color: var(--asu-maroon); }
 
         /* Responsive */
         @media (max-width: 1024px) {
@@ -1437,15 +1476,27 @@
                 left: -380px;
                 top: 64px;
                 height: calc(100vh - 64px);
-                z-index: 100;
-                transition: left 0.3s;
+                z-index: 1500; /* above the map's overlay controls (1000) */
+                transition: left 0.3s, visibility 0.3s;
+                visibility: hidden;
+                box-shadow: 4px 0 16px rgba(0, 0, 0, 0.4);
             }
             .sidebar.open {
                 left: 0;
+                visibility: visible;
             }
+            /* Search opens as a bar under the header from the header's search button. */
             .search-container {
                 display: none;
+                position: fixed;
+                top: 72px;
+                left: 12px;
+                right: 12px;
+                margin: 0;
+                max-width: none;
+                z-index: 1600;
             }
+            .header.search-open .search-container { display: block; }
             .map-stats {
                 flex-wrap: wrap;
                 width: 280px;
@@ -1493,28 +1544,82 @@
             background-position: right 6px center, right 1px center; background-size: 5px 5px; background-repeat: no-repeat;
         }
         .campus-picker select option, .campus-picker select optgroup { background: var(--dark-card); color: var(--text-primary); }
-        button.legend-item { width: 100%; background: transparent; border: none; font-family: inherit; text-align: left; }
-        .sidebar-tab:focus-visible, .legend-item:focus-visible { outline: 2px solid var(--asu-gold); outline-offset: -2px; }
-        /* Four stat cards need ~516px; wrap them before they reach the map-type buttons. */
-        @media (max-width: 1280px) {
-            .map-stats { flex-wrap: wrap; width: 280px; }
-            .stat-card { min-width: 80px; padding: 10px 12px; }
+        .view-toggle { font-weight: 700; font-size: 12px; }
+        /* Accessibility */
+        .sr-only {
+            position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+            clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
         }
-        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-        .location-card:focus-visible, .search-result-item:focus-visible, .card-btn:focus-visible { outline: 2px solid var(--asu-gold); outline-offset: 2px; }
-        .card-actions { display: flex; gap: 8px; }
-        .card-actions .card-btn { flex: 1; text-align: center; cursor: pointer; }
-        /* Phone header: logo icon, a picker that shrinks to fit, and the theme button. */
+        .skip-link {
+            position: absolute; left: 12px; top: -60px; z-index: 3000; padding: 10px 16px; border-radius: 8px;
+            background: var(--asu-gold); color: #000; font-weight: 600; text-decoration: none;
+        }
+        .skip-link:focus { top: 12px; }
+        :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+        .asu-pin-bubble:focus-visible { outline-offset: 3px; }
+        h1.logo-text { margin: 0; font-size: 20px; font-weight: 700; }
+        /* Reset native button styles only; size and weight come from each component's own class. */
+        button.sidebar-tab, button.legend-item, button.section-link, button.legend-collapse, button.card-link {
+            font-family: inherit; background: none; border: none; text-align: left; cursor: pointer;
+        }
+        button.legend-item { font-size: 12px; }
+        button.sidebar-tab { font-size: 13px; font-weight: 500; }
+        button.card-link { color: inherit; }
+        button.sidebar-tab { color: var(--text-secondary); }
+        button.sidebar-tab.active { color: var(--accent); }
+        button.legend-item { width: calc(100% + 8px); min-height: 28px; color: var(--text-secondary); }
+        .legend-title { margin: 0 0 12px; }
+        button.legend-collapse { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; padding: 2px 0; width: 100%; }
+        .map-legend.collapsed .legend-items { display: none; }
+        .map-legend.collapsed .legend-collapse span { display: inline-block; transform: rotate(-90deg); }
+        button.section-link { font-size: 12px; font-weight: 500; color: var(--accent); padding: 2px 0; }
+        .section-title { margin: 0; }
+        h3.card-title { margin: 0; }
+        button.card-link { padding: 0; font-weight: inherit; font-size: inherit; }
+        /* The card title's button covers the whole card, so the card is one click and one tab stop. */
+        .location-card { position: relative; }
+        button.card-link::after { content: ''; position: absolute; inset: 0; border-radius: 12px; }
+        .location-card .card-actions a, .location-card .card-actions button { position: relative; z-index: 1; }
+        button.card-link:focus-visible { outline: none; }
+        button.card-link:focus-visible::after { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+        .directions-steps { list-style: none; margin: 0; padding: 0; }
+        ul.card-meta, ul.modal-amenities { list-style: none; margin: 0; padding: 0; }
+        ul.card-meta { margin: 0 0 10px; }
+        .search-result-name { font-weight: 500; font-size: 14px; margin-bottom: 2px; }
+        h2.modal-title { margin: 0; }
+        h3.modal-section-title { margin: 0 0 10px; }
+        .directions-header h2 { font-size: 15px; margin: 0; }
+        .search-result-item[aria-selected="true"] { background: var(--dark-hover); }
+        .sidebar-toggle, .search-toggle { display: none; }
+        /* Toasts sit at the bottom center, away from the map controls. */
+        .toast-container { top: auto !important; right: auto !important; bottom: 24px; left: 50%; transform: translateX(-50%); align-items: center; }
         @media (max-width: 768px) {
+            .sidebar-toggle, .search-toggle { display: flex; }
+            .sidebar-edge { display: none; }
+            .live-badge { display: none; }
+            /* Phone header: logo icon, a picker that shrinks to fit, List and theme buttons. */
             .header { padding: 0 12px; gap: 8px; }
             .logo { flex: none; }
-            .logo-text, .live-badge { display: none; }
+            h1.logo-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
             .campus-picker { margin-left: 0; flex: 1 1 0; min-width: 0; }
             .campus-picker select { width: 100%; max-width: none; min-width: 0; text-overflow: ellipsis; }
             .header-actions { gap: 8px; flex: none; }
+            .header-btn { padding: 8px 10px; }
+            .header-btn .btn-text { display: none; }
+            /* Keep the map visible: no stat cards (the tabs carry the same numbers), compact controls. */
+            .map-stats { display: none; }
+            .map-type-switcher { top: 12px; left: 12px; right: auto; }
+            .map-legend { left: 12px; bottom: 40px; max-height: 50%; }
         }
-        .view-toggle { font-weight: 700; font-size: 12px; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+        }
         .theme-btn { font-size: 16px; padding: 8px 12px; }
+        /* Four stat cards need ~516px; wrap them before they reach the map-type buttons. */
+        @media (min-width: 769px) and (max-width: 1280px) {
+            .map-stats { flex-wrap: wrap; width: 280px; }
+            .stat-card { min-width: 80px; padding: 10px 12px; }
+        }
     </style>
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
     <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -1525,65 +1630,72 @@
     </script>
 </head>
 <body>
-    <div class="toast-container" id="toastContainer"></div>
+    <a class="skip-link" href="#sidebarContent" onclick="skipToList(event)">Skip to places list</a>
+    <a class="skip-link" href="#map">Skip to map</a>
+    <div class="toast-container" id="toastContainer" role="status" aria-live="polite"></div>
+    <div class="sr-only" id="srStatus" aria-live="polite"></div>
 
     <!-- Header -->
     <header class="header">
         <div class="logo">
-            <div class="logo-icon">ASU</div>
-            <div class="logo-text">Campus<span>Map</span></div>
+            <div class="logo-icon" aria-hidden="true">ASU</div>
+            <h1 class="logo-text"><span class="sr-only">ASU </span>Campus<span>Map</span></h1>
         </div>
         <label class="campus-picker" title="Choose an ASU campus or location">
-            <span class="campus-picker-icon">📍</span>
+            <span class="campus-picker-icon" aria-hidden="true">📍</span>
             <select id="campusSelect" aria-label="Campus">
                 <option value="tempe">Tempe</option>
             </select>
         </label>
         <div class="search-container">
-            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
                 <circle cx="11" cy="11" r="8"></circle>
                 <path d="m21 21-4.35-4.35"></path>
             </svg>
-            <input type="text" class="search-input" id="searchInput" placeholder="Search buildings, codes, events..." autocomplete="off">
-            <div class="search-results" id="searchResults"></div>
+            <input type="search" class="search-input" id="searchInput" placeholder="Search buildings, codes, events..." autocomplete="off"
+                aria-label="Search places on this campus" role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
+            <div class="search-results" id="searchResults" role="listbox" aria-label="Search results"></div>
         </div>
         <div class="header-actions">
+            <button class="header-btn search-toggle" id="searchToggle" aria-controls="searchInput" aria-expanded="false" aria-label="Search" onclick="toggleSearchBar()"><span aria-hidden="true">🔍</span></button>
+            <button class="header-btn sidebar-toggle" id="sidebarToggle" aria-controls="sidebar" aria-expanded="true" onclick="toggleSidebar()" title="Hide the list panel" aria-label="List of places"><span aria-hidden="true">☰</span><span class="btn-text" aria-hidden="true"> List</span></button>
             <div class="live-badge" title="Data loads live from ASU's public services">
-                <span class="live-dot"></span>
+                <span class="live-dot" aria-hidden="true"></span>
                 <span>Live ASU data</span>
             </div>
-            <button class="header-btn theme-btn" id="themeBtn" onclick="toggleTheme()" title="Switch light/dark mode">🌙</button>
+            <button class="header-btn theme-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Switch to light mode" title="Switch to light mode">🌙</button>
         </div>
     </header>
 
     <!-- Main -->
-    <div class="main-container">
+    <main class="main-container" id="main">
         <!-- Sidebar -->
-        <aside class="sidebar" id="sidebar">
+        <aside class="sidebar" id="sidebar" aria-label="Places and live information">
             <div class="sidebar-tabs" role="tablist" aria-label="Sidebar sections">
-                <div class="sidebar-tab active" role="tab" tabindex="0" aria-selected="true" data-tab="explore">Explore</div>
-                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="events">Events</div>
-                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="dining">Dining</div>
-                <div class="sidebar-tab" role="tab" tabindex="0" aria-selected="false" data-tab="shuttles">Shuttles</div>
+                <button class="sidebar-tab active" role="tab" id="tab-explore" data-tab="explore" aria-selected="true" aria-controls="sidebarContent">Explore</button>
+                <button class="sidebar-tab" role="tab" id="tab-events" data-tab="events" aria-selected="false" aria-controls="sidebarContent" tabindex="-1">Events</button>
+                <button class="sidebar-tab" role="tab" id="tab-dining" data-tab="dining" aria-selected="false" aria-controls="sidebarContent" tabindex="-1">Dining</button>
+                <button class="sidebar-tab" role="tab" id="tab-shuttles" data-tab="shuttles" aria-selected="false" aria-controls="sidebarContent" tabindex="-1">Shuttles</button>
             </div>
-            <div class="sidebar-content" id="sidebarContent"></div>
+            <div class="sidebar-content" id="sidebarContent" role="tabpanel" aria-labelledby="tab-explore" tabindex="-1"></div>
         </aside>
 
         <!-- Map -->
-        <div class="map-container">
-            <div id="map"></div>
+        <section class="map-container" aria-label="Campus map">
+            <button class="sidebar-edge" id="sidebarEdge" onclick="toggleSidebar()" aria-controls="sidebar" aria-expanded="true" aria-label="Hide the list panel" title="Hide the list panel"><span aria-hidden="true">◀</span></button>
+            <div id="map" tabindex="-1"></div>
 
             <!-- Map Type Switcher -->
-            <div class="map-overlay map-type-switcher">
-                <button class="map-type-btn active" onclick="setMapType('roadmap', this)">Map</button>
-                <button class="map-type-btn" onclick="setMapType('satellite', this)">Satellite</button>
-                <button class="map-type-btn" onclick="setMapType('hybrid', this)">Hybrid</button>
+            <div class="map-overlay map-type-switcher" role="group" aria-label="Base map">
+                <button class="map-type-btn active" aria-pressed="true" onclick="setMapType('roadmap', this)">Map</button>
+                <button class="map-type-btn" aria-pressed="false" onclick="setMapType('satellite', this)">Satellite</button>
+                <button class="map-type-btn" aria-pressed="false" onclick="setMapType('hybrid', this)">Hybrid</button>
             </div>
 
             <!-- Map Controls -->
             <div class="map-overlay map-controls">
-                <button class="map-control-btn active" title="My location" onclick="centerOnUser()">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <button class="map-control-btn active" title="Show my location" aria-label="Show my location" onclick="centerOnUser()">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
                         <circle cx="12" cy="12" r="3"></circle>
                         <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
                     </svg>
@@ -1592,7 +1704,7 @@
             </div>
 
             <!-- Stats -->
-            <div class="map-overlay map-stats">
+            <div class="map-overlay map-stats" role="group" aria-label="Campus at a glance">
                 <div class="stat-card">
                     <div class="stat-value" id="statBuildings">–</div>
                     <div class="stat-label">Buildings</div>
@@ -1612,37 +1724,43 @@
             </div>
 
             <!-- Directions Panel -->
-            <div class="map-overlay directions-panel" id="directionsPanel">
+            <div class="map-overlay directions-panel" id="directionsPanel" role="region" aria-labelledby="directionsTitle">
                 <div class="directions-header">
-                    <h3>🚶 Walking directions</h3>
-                    <button class="directions-close" onclick="closeDirections()">✕</button>
+                    <h2 id="directionsTitle" tabindex="-1"><span aria-hidden="true" id="dirIcon">🚶</span> Directions</h2>
+                    <button class="directions-close" onclick="closeDirections()" aria-label="Close directions">✕</button>
                 </div>
+                <div class="directions-modes" role="group" aria-label="Travel mode">
+                    <button class="directions-mode" data-mode="walk" aria-pressed="true" onclick="setDirectionsMode('walk')"><span aria-hidden="true">🚶</span> Walk</button>
+                    <button class="directions-mode" data-mode="bike" aria-pressed="false" onclick="setDirectionsMode('bike')"><span aria-hidden="true">🚲</span> Bike</button>
+                    <button class="directions-mode" data-mode="drive" aria-pressed="false" onclick="setDirectionsMode('drive')"><span aria-hidden="true">🚗</span> Drive</button>
+                </div>
+                <div class="directions-to" id="dirTo"></div>
                 <div class="directions-body">
                     <div class="directions-stats">
                         <div class="direction-stat">
                             <div class="direction-stat-value" id="dirDuration">--</div>
-                            <div class="direction-stat-label">Walk</div>
+                            <div class="direction-stat-label" id="dirModeLabel">Walk</div>
                         </div>
                         <div class="direction-stat">
                             <div class="direction-stat-value" id="dirDistance">--</div>
                             <div class="direction-stat-label">Distance</div>
                         </div>
                     </div>
-                    <div class="directions-steps" id="dirSteps"></div>
+                    <ol class="directions-steps" id="dirSteps"></ol>
                 </div>
             </div>
 
             <!-- Legend: click a category to show or hide it -->
-            <div class="map-overlay map-legend">
-                <div class="legend-title">Map Layers</div>
+            <div class="map-overlay map-legend" role="group" aria-labelledby="legendTitle">
+                <h2 class="legend-title"><button class="legend-collapse" id="legendTitle" aria-expanded="true" aria-controls="legendItems" onclick="toggleLegend()">Map layers <span aria-hidden="true">▾</span></button></h2>
                 <div class="legend-items" id="legendItems"></div>
             </div>
-        </div>
-    </div>
+        </section>
+    </main>
 
     <!-- Details -->
     <div class="modal-overlay" id="detailModal">
-        <div class="modal" id="detailModalContent"></div>
+        <div class="modal" id="detailModalContent" role="dialog" aria-modal="true" aria-labelledby="detailTitle"></div>
     </div>
 
     <script src="/js/layers.js"></script>
