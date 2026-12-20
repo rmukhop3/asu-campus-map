@@ -1476,11 +1476,12 @@ async function getDirections(cat, key) {
         const modalOpen = document.getElementById('detailModal').classList.contains('active');
         if (!wasOpen && !modalOpen) document.getElementById('directionsTitle').focus();
         lastRouteMode = directionsMode;
+        routeShownFor = { cat, key };
         showToast('success', 'Route found', `${mode.verb} to ${esc(dest.name)}: ${formatDuration(route.duration)}`);
     } catch {
         if (seq !== directionsSeq) return;
         // A failed route to a new destination must not leave the old destination's route on screen.
-        if (newTarget) closeDirections();
+        if (routeShownFor?.cat !== cat || routeShownFor?.key !== key) closeDirections();
         // Keep the mode buttons matching the route still on screen.
         else if (lastRouteMode && routeGeojson) directionsMode = lastRouteMode;
         document.querySelectorAll('.directions-mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === directionsMode)));
@@ -1488,6 +1489,7 @@ async function getDirections(cat, key) {
     }
 }
 let lastRouteMode = null;
+let routeShownFor = null; // { cat, key } of the route currently on screen, so overlapping requests can't keep another place's route
 
 /** Map padding that keeps fitted content clear of the overlays actually on screen. */
 function clearPadding() {
@@ -1530,6 +1532,7 @@ function setDirectionsMode(mode) {
 function closeDirections() {
     document.getElementById('directionsPanel').classList.remove('active');
     directionsTarget = null;
+    routeShownFor = null;
     directionsSeq++;
     routeGeojson = null;
     setSourceData('route', emptyFc());
